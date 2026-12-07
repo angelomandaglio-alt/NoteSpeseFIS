@@ -1,0 +1,480 @@
+//! Le pagine web del server, come nel prototipo approvato: accesso, note da
+//! approvare (o da controllare), dettaglio della nota, archivio, utenti e
+//! dispositivi. HTML fatto qui, senza script: ogni azione è un modulo.
+
+use notespese_core::data::Data;
+
+use crate::archivio::{ArchivioServer, Dispositivo, Nota, STATI};
+
+/// Chi sta usando le pagine (per ora scelto all'accesso: simulazione).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ruolo {
+    Amministratore,
+    Responsabile,
+    Amministrazione,
+}
+
+impl Ruolo {
+    pub fn codice(self) -> &'static str {
+        match self {
+            Ruolo::Amministratore => "amministratore",
+            Ruolo::Responsabile => "responsabile",
+            Ruolo::Amministrazione => "amministrazione",
+        }
+    }
+    pub fn da_codice(s: &str) -> Option<Ruolo> {
+        match s {
+            "amministratore" => Some(Ruolo::Amministratore),
+            "responsabile" => Some(Ruolo::Responsabile),
+            "amministrazione" => Some(Ruolo::Amministrazione),
+            _ => None,
+        }
+    }
+    pub fn nome(self) -> &'static str {
+        match self {
+            Ruolo::Amministratore => "Amministratore",
+            Ruolo::Responsabile => "Responsabile",
+            Ruolo::Amministrazione => "Amministrazione",
+        }
+    }
+    /// Stati delle note nella Home.
+    pub fn stati_home(self) -> &'static [&'static str] {
+        match self {
+            Ruolo::Amministrazione => &["Da rimborsare"],
+            _ => &["Inviata"],
+        }
+    }
+}
+
+/// Testo sicuro dentro l'HTML.
+pub fn h(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+}
+
+/// Euro da centesimi: «1.291,82 €».
+pub fn euro(c: i64) -> String {
+    format!("{} €", notespese_core::modelli::formato_importo(c * 10, 2))
+}
+
+/// «2026-12-07T13:05:00Z» → «07/12/2026 14:05» (ora italiana).
+pub fn ora_italiana(utc: &str) -> String {
+    notespese_core::fuso::ora_italiana(utc)
+}
+
+/// Giorni passati da un istante UTC.
+fn giorni_da(utc: &str) -> i64 {
+    match Data::parse(utc.get(..10).unwrap_or("")) {
+        Some(d) => notespese_core::data::oggi().giorni() - d.giorni(),
+        None => 0,
+    }
+}
+
+fn badge(stato: &str) -> String {
+    let classe = match stato {
+        "Inviata" => "b-inviata",
+        "Approvata" => "b-approvata",
+        "Da rimborsare" => "b-darimb",
+        "Rimborsata" => "b-rimb",
+        "Respinta" => "b-respinta",
+        _ => "",
+    };
+    format!("<span class=\"badge {classe}\">{}</span>", h(stato))
+}
+
+const STILE: &str = r#"
+*{box-sizing:border-box}
+body{margin:0;background:#F3F5F8;font-family:Roboto,"Segoe UI",system-ui,sans-serif;color:#1B1F24;font-size:15px}
+a{color:#1F5FA8;text-decoration:none}a:hover{color:#174A84}
+button,.btn{font-family:inherit;cursor:pointer;height:40px;padding:0 16px;border-radius:8px;font-size:15px;font-weight:700;border:0;background:#1F5FA8;color:#fff;display:inline-flex;align-items:center}
+.btn-bianco{background:#fff;color:#1B1F24;border:1px solid #C4CCD6;font-weight:400}
+.btn-verde{background:#2E7D32}.btn-rosso{background:#fff;color:#C62828;border:1px solid #C62828}.btn-rosso-pieno{background:#C62828}
+.tutto{display:flex;flex-wrap:wrap;min-height:100vh}
+nav{flex:1 1 230px;max-width:100%;background:#fff;border-right:1px solid #D5DCE5;padding:20px 14px;display:flex;flex-direction:column;gap:6px}
+nav .voce{display:flex;justify-content:space-between;align-items:center;height:42px;padding:0 12px;border-radius:8px;color:#1B1F24}
+nav .voce.attiva{background:#E3EEFA;color:#174A84;font-weight:700}
+nav .conta{min-width:22px;padding:1px 7px;border-radius:999px;background:#C25A0E;color:#fff;font-size:12px;font-weight:700;text-align:center}
+.marchio{font-size:12px;font-weight:700;color:#1F5FA8;letter-spacing:.06em;padding:0 10px}
+main{flex:999 1 560px;min-width:0;padding:28px 32px 48px;display:flex;flex-direction:column;gap:18px}
+h1{margin:0;font-size:28px}
+.sotto{color:#4A5563}
+.avviso{background:#E7F4E8;border:1px solid #A9D5AD;color:#1E5E25;border-radius:8px;padding:10px 14px;font-weight:500}
+.errore{background:#FBE4E4;border:1px solid #E7A5A5;color:#A32020;border-radius:8px;padding:10px 14px;font-weight:500}
+.riquadri{display:flex;flex-wrap:wrap;gap:14px}
+.riquadro{flex:1 1 200px;background:#fff;border:1px solid #D5DCE5;border-radius:10px;padding:14px 16px}
+.riquadro .t{font-size:13px;color:#4A5563}.riquadro .v{font-size:26px;font-weight:700}
+.carta{background:#fff;border:1px solid #D5DCE5;border-radius:10px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:820px;font-size:14px}
+th{background:#1F5FA8;color:#fff;text-align:left;padding:10px 12px;white-space:nowrap}
+td{padding:11px 12px;border-bottom:1px solid #E3E8EE;vertical-align:top}
+th.n,td.n{text-align:right}
+.chiara th{background:#EEF3F9;color:#1B1F24}
+.rimb{color:#A8470B;font-weight:700}
+.badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;background:#EEF1F4;color:#33404F}
+.b-inviata{background:#FFF1DC;color:#8A5300}.b-approvata{background:#E3EEFA;color:#174A84}.b-darimb{background:#EDE7FA;color:#4B2E8A}.b-rimb{background:#E7F4E8;color:#1E5E25}.b-respinta{background:#FBE4E4;color:#A32020}
+.pill{padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;background:#EEF1F4;color:#33404F;margin-right:4px}
+.p-senza{background:#FFF1DC;color:#8A5300}.p-doppia{background:#FBE4E4;color:#A32020}.p-banca{background:#E7F4E8;color:#1E5E25}
+.griglia{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#fff;border:1px solid #D5DCE5;border-radius:10px;overflow:hidden}
+.griglia div{padding:10px 14px;border-right:1px solid #E3E8EE;border-bottom:1px solid #E3E8EE}
+.griglia .t{font-size:12px;color:#4A5563}.griglia .v{font-weight:700}
+.sezione{padding:12px 14px 6px;font-weight:700;color:#1F5FA8}
+.azioni{background:#fff;border:1px solid #D5DCE5;border-radius:10px;padding:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+textarea,input,select{font-family:inherit;font-size:15px;border:1px solid #C4CCD6;border-radius:8px;padding:8px 10px}
+.filtri{display:flex;flex-wrap:wrap;gap:8px}.filtri a{height:36px;padding:0 14px;border-radius:999px;border:1px solid #C4CCD6;background:#fff;color:#1B1F24;display:inline-flex;align-items:center}
+.filtri a.su{background:#1F5FA8;color:#fff;border-color:#1F5FA8;font-weight:700}
+.accesso{flex:1 1 100%;display:flex;align-items:center;justify-content:center;padding:48px 16px}
+.scheda{width:100%;max-width:460px;background:#fff;border:1px solid #D5DCE5;border-radius:12px;padding:36px;display:flex;flex-direction:column;gap:18px}
+.ok{color:#1E5E25;font-weight:700}.ko{color:#A32020;font-weight:700}.grigio{color:#4A5563;font-size:12px}
+@media (max-width:700px){.griglia{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:20px 14px}}
+"#;
+
+fn pagina(titolo: &str, corpo: &str) -> String {
+    format!(
+        "<!doctype html><html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{} · Note spese FIS</title><style>{STILE}</style></head><body>{corpo}</body></html>",
+        h(titolo)
+    )
+}
+
+/// Pagina con il menu a sinistra.
+fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &str, errore: &str, contenuto: &str) -> String {
+    let in_attesa = a.note(r.stati_home()).map(|v| v.len()).unwrap_or(0);
+    let mut voci = vec![
+        ("home", "/home", if r == Ruolo::Amministrazione { "Da rimborsare" } else { "Note da approvare" }, in_attesa),
+        ("archivio", "/archivio", "Archivio note", 0),
+    ];
+    if r == Ruolo::Amministratore {
+        voci.push(("utenti", "/utenti", "Utenti e dispositivi", 0));
+        voci.push(("server", "/server", "Server e backup", 0));
+    }
+    let menu: String = voci
+        .iter()
+        .map(|(id, url, nome, n)| {
+            format!(
+                "<a class=\"voce{}\" href=\"{url}\">{nome}{}</a>",
+                if *id == attiva { " attiva" } else { "" },
+                if *n > 0 { format!("<span class=\"conta\">{n}</span>") } else { String::new() }
+            )
+        })
+        .collect();
+    let mut messaggi = String::new();
+    if !avviso.is_empty() {
+        messaggi.push_str(&format!("<div class=\"avviso\">{}</div>", h(avviso)));
+    }
+    if !errore.is_empty() {
+        messaggi.push_str(&format!("<div class=\"errore\">{}</div>", h(errore)));
+    }
+    pagina(
+        titolo,
+        &format!(
+            "<div class=\"tutto\"><nav><span class=\"marchio\">FIS IMPIANTI</span><span style=\"font-size:18px;font-weight:700;padding:0 10px 12px\">Note spese</span>{menu}
+            <div style=\"flex:1\"></div><div style=\"border-top:1px solid #E3E8EE;padding:12px 10px 0;display:flex;flex-direction:column;gap:2px\">
+            <span style=\"font-weight:700;font-size:14px\">{}</span><span class=\"grigio\">server di prova su questo PC</span>
+            <a class=\"btn btn-bianco\" style=\"margin-top:8px;justify-content:center\" href=\"/esci\">Esci</a></div></nav>
+            <main>{messaggi}{contenuto}</main></div>",
+            r.nome()
+        ),
+    )
+}
+
+pub fn accesso() -> String {
+    pagina(
+        "Accesso",
+        r#"<div class="tutto"><div class="accesso"><div class="scheda">
+        <div><div class="marchio" style="padding:0">FIS IMPIANTI</div><h1 style="font-size:26px">Note spese · server</h1></div>
+        <p style="margin:0;color:#4A5563;line-height:1.5">Sul server vero si entra con il certificato aziendale (firma digitale). In questa prova sul PC scegli il ruolo.</p>
+        <form method="post" action="/entra" style="display:flex;flex-direction:column;gap:8px">
+        <span style="font-size:12px;font-weight:700;color:#8A5300">PROVA · entra come</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button class="btn-bianco" name="ruolo" value="amministratore">Amministratore</button>
+        <button class="btn-bianco" name="ruolo" value="responsabile">Responsabile</button>
+        <button class="btn-bianco" name="ruolo" value="amministrazione">Amministrazione</button>
+        </div></form></div></div></div>"#,
+    )
+}
+
+fn riga_nota(n: &Nota, attesa: bool) -> String {
+    let giorni = giorni_da(&n.aggiornata);
+    let quando = if attesa {
+        let colore = if giorni > 7 { "#A32020" } else { "#4A5563" };
+        let testo = match giorni {
+            0 => "oggi".to_string(),
+            1 => "in attesa da 1 giorno".to_string(),
+            g => format!("in attesa da {g} giorni"),
+        };
+        format!("<td>{}<br><span style=\"font-size:12px;color:{colore}\">{testo}</span></td>", h(&ora_italiana(&n.aggiornata)))
+    } else {
+        String::new()
+    };
+    format!(
+        "<tr><td style=\"font-weight:500\">{}</td><td><b>{}</b> – {}</td><td>{}</td><td class=\"n rimb\">{}</td><td class=\"n\">{}</td>{quando}<td>{}</td><td><a class=\"btn\" href=\"/nota?id={}\">Apri</a></td></tr>",
+        h(&n.n.dipendente),
+        h(&n.n.commessa),
+        h(&n.n.luogo),
+        h(&n.n.periodo),
+        euro(n.n.rimborso),
+        euro(n.n.carta),
+        badge(&n.stato),
+        notespese_core::invio::codifica_url(&n.n.trasferta)
+    )
+}
+
+pub fn home(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
+    let note = a.note(r.stati_home()).unwrap_or_default();
+    let (titolo, sotto) = match r {
+        Ruolo::Amministrazione => ("Note da rimborsare", "Approvate dai responsabili, con spese in contanti, carta personale o chilometri da pagare al dipendente."),
+        Ruolo::Amministratore => ("Note da approvare", "Vista di sola lettura: approvano i responsabili."),
+        Ruolo::Responsabile => ("Note da approvare", "Note spese inviate dai tecnici, in attesa della tua approvazione."),
+    };
+    let righe: String = note.iter().map(|n| riga_nota(n, true)).collect();
+    let vuota = if note.is_empty() { "<div style=\"padding:28px;text-align:center;color:#4A5563\">Nessuna nota in attesa.</div>" } else { "" };
+    let contenuto = format!(
+        "<div><h1>{titolo}</h1><span class=\"sotto\">{sotto}</span></div>
+        <div class=\"riquadri\"><div class=\"riquadro\"><div class=\"t\">Note in elenco</div><div class=\"v\">{}</div></div>
+        <div class=\"riquadro\"><div class=\"t\">Da rimborsare ai dipendenti</div><div class=\"v rimb\">{}</div></div>
+        <div class=\"riquadro\"><div class=\"t\">Pagato con la carta aziendale</div><div class=\"v\">{}</div></div></div>
+        <div class=\"carta\"><table><tr><th>Dipendente</th><th>Commessa</th><th>Periodo</th><th class=\"n\">Da rimborsare</th><th class=\"n\">Carta az.</th><th>Inviata</th><th>Stato</th><th></th></tr>{righe}</table>{vuota}</div>",
+        note.len(),
+        euro(note.iter().map(|n| n.n.rimborso).sum()),
+        euro(note.iter().map(|n| n.n.carta).sum()),
+    );
+    con_menu(a, r, "home", titolo, avviso, errore, &contenuto)
+}
+
+pub fn dettaglio(a: &ArchivioServer, r: Ruolo, id: &str, errore: &str) -> Option<String> {
+    let n = a.nota(id).ok()??;
+    let id_url = notespese_core::invio::codifica_url(id);
+    // stessa data, stesso esercente e stesso importo: forse lo scontrino è inserito due volte
+    let doppia = |s: &notespese_core::invio::RigaNota| {
+        n.n.spese.iter().filter(|x| x.data == s.data && x.importo == s.importo && x.esercente.trim().eq_ignore_ascii_case(s.esercente.trim())).count() > 1
+    };
+    let doppie = n.n.spese.iter().filter(|s| doppia(s)).count();
+    let avviso_doppie = if doppie > 0 {
+        format!("<div class=\"errore\">Attenzione: {doppie} spese hanno stessa data, esercente e importo. Forse lo stesso scontrino è stato inserito due volte.</div>")
+    } else {
+        String::new()
+    };
+    let spese: String = n
+        .n
+        .spese
+        .iter()
+        .map(|s| {
+            let doppione = if doppia(s) { "<span class=\"pill p-doppia\">doppione?</span>" } else { "" };
+            let scontrino = if s.scontrino { "<span class=\"pill\">scontrino</span>" } else { "<span class=\"pill p-senza\">senza scontrino</span>" };
+            let banca = if s.banca { "<span class=\"pill p-banca\">estratto conto ok</span>" } else { "" };
+            format!(
+                "<tr><td>{}</td><td style=\"font-weight:500\">{}</td><td>{}</td><td>{}</td><td class=\"n\">{}</td><td class=\"n\"><b>{}</b></td><td>{doppione}{scontrino}{banca}</td></tr>",
+                h(&s.data),
+                h(&s.esercente),
+                h(&s.categoria),
+                h(&s.pagamento),
+                h(&s.importo),
+                euro(s.euro)
+            )
+        })
+        .collect();
+    let km: String = n
+        .n
+        .km
+        .iter()
+        .map(|k| {
+            format!(
+                "<tr><td>{}</td><td>{}</td><td style=\"font-size:13px\">{}</td><td class=\"n\">{}</td><td class=\"n\">{}</td><td class=\"n\"><b>{}</b></td></tr>",
+                h(&k.data),
+                h(&k.percorso),
+                h(&k.auto),
+                k.km,
+                h(&k.tariffa),
+                euro(k.euro)
+            )
+        })
+        .collect();
+    let tabella_km = if km.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"sezione\">Rimborsi chilometrici</div><table class=\"chiara\"><tr><th>Data</th><th>Percorso</th><th>Auto</th><th class=\"n\">Km</th><th class=\"n\">€/km</th><th class=\"n\">Euro</th></tr>{km}</table>")
+    };
+    let storia: String = a
+        .storia(id)
+        .unwrap_or_default()
+        .iter()
+        .map(|p| {
+            let motivo = if p.motivo.is_empty() { String::new() } else { format!(": «{}»", h(&p.motivo)) };
+            format!("<li>{} · <b>{}</b> ({}){motivo}</li>", h(&ora_italiana(&p.quando)), h(&p.azione), h(&p.chi))
+        })
+        .collect();
+    let azioni = match (r, n.stato.as_str()) {
+        (Ruolo::Responsabile, "Inviata") => format!(
+            "<form class=\"azioni\" method=\"post\" action=\"/nota/azione\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+            <button class=\"btn-verde\" name=\"azione\" value=\"Approvata\" style=\"height:46px\">Approva</button>
+            <label for=\"motivo\" style=\"flex:1 1 300px;display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;color:#4A5563\">Per respingerla scrivi il motivo (il dipendente lo legge e corregge)</span>
+            <textarea id=\"motivo\" name=\"motivo\" rows=\"2\" placeholder=\"es. manca lo scontrino della cena del 30/11\"></textarea></label>
+            <button class=\"btn-rosso\" name=\"azione\" value=\"Respinta\" style=\"height:46px\">Respingi</button></form>",
+            h(id)
+        ),
+        (Ruolo::Amministrazione, "Da rimborsare") => format!(
+            "<form class=\"azioni\" method=\"post\" action=\"/nota/azione\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+            <button class=\"btn-verde\" name=\"azione\" value=\"Rimborsata\" style=\"height:46px\">Segna rimborsata ({})</button>
+            <span class=\"sotto\" style=\"font-size:13px\">Chiude la nota: il dipendente la vede «rimborsata». Le spese con la carta aziendale vanno al dipartimento fiscale.</span>
+            <span style=\"flex:1\"></span><input name=\"motivo\" placeholder=\"motivo, per respingerla\" style=\"min-width:240px\">
+            <button class=\"btn-rosso\" name=\"azione\" value=\"Respinta\">Respingi</button></form>",
+            h(id),
+            euro(n.n.rimborso)
+        ),
+        _ => String::new(),
+    };
+    let motivo = if n.stato == "Respinta" && !n.motivo.is_empty() {
+        format!("<div class=\"errore\">Respinta: «{}»</div>", h(&n.motivo))
+    } else {
+        String::new()
+    };
+    let contenuto = format!(
+        "<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:12px\"><a class=\"btn btn-bianco\" href=\"/home\">‹ Indietro</a>
+        <h1 style=\"font-size:26px;flex:1 1 300px\">Nota spese {} – {}</h1>{}</div>{motivo}{avviso_doppie}
+        <div class=\"griglia\">
+        <div><div class=\"t\">Dipendente</div><div class=\"v\">{}</div></div>
+        <div><div class=\"t\">Cliente / Paese</div><div class=\"v\">{} · {}</div></div>
+        <div><div class=\"t\">Periodo</div><div class=\"v\">{}</div></div>
+        <div><div class=\"t\">Data nota · ricevuta</div><div class=\"v\">{} · {}</div></div>
+        <div><div class=\"t\">Stato commessa</div><div class=\"v\">{}</div></div>
+        <div><div class=\"t\">Da rimborsare</div><div class=\"v rimb\" style=\"font-size:18px\">{}</div></div>
+        <div><div class=\"t\">Carta aziendale</div><div class=\"v\" style=\"font-size:18px\">{}</div></div>
+        <div><div class=\"t\">Documento</div><a class=\"v\" href=\"/nota/pdf?id={id_url}\" target=\"_blank\">Apri il PDF della nota</a></div></div>
+        <div class=\"carta\"><div class=\"sezione\">Spese</div><table class=\"chiara\"><tr><th>Data</th><th>Esercente</th><th>Categoria</th><th>Pagamento</th><th class=\"n\">Importo</th><th class=\"n\">Euro</th><th>Controlli</th></tr>{spese}</table>{tabella_km}<div style=\"height:10px\"></div></div>
+        {azioni}
+        <div class=\"carta\" style=\"padding:4px 14px\"><div class=\"sezione\" style=\"padding-left:0\">Storia</div><ul style=\"margin:0 0 12px;padding-left:20px;line-height:1.7\">{storia}</ul></div>",
+        h(&n.n.commessa),
+        h(&n.n.luogo),
+        badge(&n.stato),
+        h(&n.n.dipendente),
+        h(&n.n.cliente),
+        h(&n.n.paese),
+        h(&n.n.periodo),
+        h(&n.n.data_nota),
+        h(&ora_italiana(&n.ricevuta)),
+        h(&n.n.stato_commessa),
+        euro(n.n.rimborso),
+        euro(n.n.carta),
+    );
+    Some(con_menu(a, r, "home", &format!("Nota {}", n.n.commessa), "", errore, &contenuto))
+}
+
+pub fn archivio(a: &ArchivioServer, r: Ruolo, filtro: &str) -> String {
+    let filtro = if STATI.contains(&filtro) { filtro } else { "" };
+    let note = a.note(if filtro.is_empty() { &[] } else { std::slice::from_ref(&filtro) }).unwrap_or_default();
+    let mut filtri = format!("<a class=\"{}\" href=\"/archivio\">Tutte</a>", if filtro.is_empty() { "su" } else { "" });
+    for s in STATI {
+        filtri.push_str(&format!(
+            "<a class=\"{}\" href=\"/archivio?filtro={}\">{s}</a>",
+            if filtro == s { "su" } else { "" },
+            notespese_core::invio::codifica_url(s)
+        ));
+    }
+    let righe: String = note.iter().rev().map(|n| riga_nota(n, false)).collect();
+    let contenuto = format!(
+        "<h1>Archivio note spese</h1><div class=\"filtri\">{filtri}</div>
+        <div class=\"carta\"><table><tr><th>Dipendente</th><th>Commessa</th><th>Periodo</th><th class=\"n\">Da rimborsare</th><th class=\"n\">Carta az.</th><th>Stato</th><th></th></tr>{righe}</table></div>"
+    );
+    con_menu(a, r, "archivio", "Archivio", "", "", &contenuto)
+}
+
+fn testo_dispositivo(d: &Dispositivo) -> String {
+    let stato = if d.bloccato { "<span class=\"ko\">Bloccato</span>" } else { "<span class=\"ok\">Attivo</span>" };
+    let sync = if d.ultima_sync.is_empty() { String::new() } else { format!("ultima sincronizzazione {}", ora_italiana(&d.ultima_sync)) };
+    format!(
+        "{stato} · {} <b>{}</b><br><span class=\"grigio\">{}</span>
+        <form method=\"post\" action=\"/dispositivi/blocca\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"blocca\" value=\"{}\">
+        <button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form>",
+        h(&d.tipo),
+        h(&d.nome),
+        h(&sync),
+        h(&d.uuid),
+        if d.bloccato { "0" } else { "1" },
+        if d.bloccato { "btn-bianco" } else { "btn-rosso" },
+        if d.bloccato { "Sblocca" } else { "Blocca" }
+    )
+}
+
+pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per: &str) -> String {
+    let dispositivi = a.dispositivi().unwrap_or_default();
+    let righe: String = a
+        .utenti()
+        .unwrap_or_default()
+        .iter()
+        .map(|u| {
+            let suoi: Vec<&Dispositivo> = dispositivi.iter().filter(|d| d.utente == u.uuid).collect();
+            let pc: String = suoi.iter().filter(|d| d.tipo == "PC").map(|d| testo_dispositivo(d)).collect::<Vec<_>>().join("<hr style=\"border:0;border-top:1px solid #E3E8EE\">");
+            let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| testo_dispositivo(d)).collect();
+            let ruoli: String = ["Tecnico", "Responsabile", "Amministrazione", "Amministratore"]
+                .iter()
+                .map(|r| format!("<option{}>{r}</option>", if u.ruolo == *r { " selected" } else { "" }))
+                .collect();
+            let attiva = format!(
+                "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">Codice per attivare il PC</button></form>",
+                h(&u.uuid)
+            );
+            format!(
+                "<tr><td><b>{}</b><br><span class=\"grigio\">{} dati e {} foto sincronizzati</span></td><td><form method=\"post\" action=\"/utenti/ruolo\" style=\"display:flex;gap:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><select name=\"ruolo\" aria-label=\"Ruolo\">{ruoli}</select><button class=\"btn-bianco\" style=\"height:36px\">Salva</button></form></td><td>{}</td><td>{}</td></tr>",
+                h(&u.nome),
+                a.conta_record(&u.uuid).0,
+                a.conta_record(&u.uuid).1,
+                h(&u.uuid),
+                format!("{}{attiva}", if pc.is_empty() { "<span class=\"grigio\">nessun PC attivato</span>".to_string() } else { pc }),
+                if tel.is_empty() { "<span class=\"grigio\">nessun telefono (QR quando ci sarà l'app Android)</span>".to_string() } else { tel },
+            )
+        })
+        .collect();
+    let riquadro_codice = if codice.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div class=\"azioni\" style=\"border:2px solid #1F5FA8\"><div style=\"display:flex;flex-direction:column;gap:6px\">
+            <span style=\"font-size:18px;font-weight:700\">Codice per attivare il PC di {}</span>
+            <span style=\"font-size:40px;font-weight:700;letter-spacing:.12em;font-family:Consolas,monospace;color:#174A84\">{}</span>
+            <span class=\"sotto\">Nell'app del PC: alla prima apertura, oppure in Impostazioni › Attiva questo PC. Vale 10 minuti e una volta sola. Se l'utente aveva già un PC, quello viene bloccato.</span></div></div>",
+            h(per),
+            h(codice)
+        )
+    };
+    let contenuto = format!(
+        "<h1>Utenti e dispositivi</h1>{riquadro_codice}
+        <span class=\"sotto\" style=\"font-size:14px\">Un utente, un PC e un telefono. Gli utenti si creano qui; il PC si attiva con il codice. Un dispositivo bloccato non può più inviare né ricevere.</span>
+        <form class=\"azioni\" method=\"post\" action=\"/utenti/nuovo\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 240px\"><span style=\"font-size:13px;font-weight:700\">Nome e cognome</span><input name=\"nome\" placeholder=\"es. Giulia Neri\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\"><option>Tecnico</option><option>Responsabile</option><option>Amministrazione</option><option>Amministratore</option></select></label>
+        <button class=\"btn-verde\">+ Nuovo utente</button></form>
+        <div class=\"carta\"><table><tr><th>Utente</th><th>Ruolo</th><th>PC</th><th>Telefono</th></tr>{righe}</table></div>"
+    );
+    con_menu(a, Ruolo::Amministratore, "utenti", "Utenti", avviso, errore, &contenuto)
+}
+
+/// Pagina «Server e backup» (amministratore): dove sono database e backup,
+/// seconda cartella, «Backup adesso» e l'elenco delle copie.
+pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
+    let cartella = crate::backup::cartella(&a.percorso);
+    let seconda = a.impostazione("backup_seconda").unwrap_or_default();
+    let copie = crate::backup::elenco(&cartella);
+    let ultimo = copie.first().map(|c| c.data.formato_it()).unwrap_or_else(|| "nessuno".into());
+    let righe: String = copie
+        .iter()
+        .map(|c| {
+            let tipo = if c.data.giorno == 1 { "mensile (tenuto un anno)" } else { "giornaliero (tenuto 30 giorni)" };
+            format!("<tr><td>{}</td><td class=\"n\">{:.1} MB</td><td>{tipo}</td><td class=\"grigio\">{}</td></tr>", c.data.formato_it(), c.byte as f64 / 1_048_576.0, h(&c.percorso.display().to_string()))
+        })
+        .collect();
+    let contenuto = format!(
+        "<h1>Server e backup</h1>
+        <div class=\"griglia\" style=\"grid-template-columns:repeat(2,minmax(0,1fr))\">
+        <div><div class=\"t\">Database</div><div class=\"v\" style=\"font-weight:400\">{}</div></div>
+        <div><div class=\"t\">Ultimo backup</div><div class=\"v\">{}</div></div>
+        <div><div class=\"t\">Cartella dei backup</div><div class=\"v\" style=\"font-weight:400\">{}</div></div>
+        <div><div class=\"t\">Regola</div><div class=\"v\" style=\"font-weight:400\">uno al giorno; si tengono 30 giorni e il primo di ogni mese per un anno</div></div></div>
+        <form class=\"azioni\" method=\"post\" action=\"/server/backup\"><button class=\"btn-verde\" style=\"height:46px\">Backup adesso</button>
+        <span class=\"sotto\" style=\"font-size:13px\">Il backup si fa anche da solo, una volta al giorno, finché il server è acceso.</span></form>
+        <form class=\"azioni\" method=\"post\" action=\"/server/seconda\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Seconda cartella (es. un disco di rete nei backup aziendali)</span>
+        <input name=\"cartella\" value=\"{}\" placeholder=\"es. \\\\server\\backup\\notespese\"></label><button class=\"btn-bianco\">Salva</button></form>
+        <div class=\"carta\"><table><tr><th>Data</th><th class=\"n\">Dimensione</th><th>Tipo</th><th>File</th></tr>{righe}</table></div>",
+        h(&a.percorso.display().to_string()),
+        h(&ultimo),
+        h(&cartella.display().to_string()),
+        h(&seconda),
+    );
+    con_menu(a, Ruolo::Amministratore, "server", "Server e backup", avviso, errore, &contenuto)
+}

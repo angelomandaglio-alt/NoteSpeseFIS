@@ -1,0 +1,13 @@
+[package]
+name = "notespese-core"
+description = "Libreria di Note Spese FIS: commesse, trasferte, spese, foglio ore, database SQLite. Nessuna interfaccia: gira uguale su PC e (in futuro) su Android."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+# Su Windows SQLite viene compilato dentro l'eseguibile (nessuna DLL da installare),
+# come in PERES: stessa versione, già nella cache di cargo.
+[target.'cfg(windows)'.dependencies]
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }

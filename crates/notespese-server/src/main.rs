@@ -1,0 +1,423 @@
+//! **Server di Note Spese FIS** (prova sul PC).
+//!
+//! Riceve le note spese dai PC (`/api/nota`), restituisce il loro stato
+//! (`/api/stati`) e mostra le pagine web per amministratore, responsabili e
+//! amministrazione. Un solo programma, senza librerie esterne: il database è
+//! SQLite come nell'app.
+//!
+//! Avvio: `notespese-server.exe [--porta 8080] [--db percorso\server.db]`,
+//! poi nel browser `http://localhost:8080`. Ascolta solo su questo PC
+//! (127.0.0.1): per la prova non è raggiungibile da altri.
+
+mod archivio;
+mod backup;
+mod http;
+mod pagine;
+
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use archivio::ArchivioServer;
+use http::{Richiesta, Risposta};
+use notespese_core::invio::{codifica_stati, codifica_url, NotaInviata};
+use pagine::Ruolo;
+
+fn cartella_dati() -> PathBuf {
+    match std::env::var_os("LOCALAPPDATA") {
+        Some(p) => PathBuf::from(p).join("FIS").join("NoteSpeseServer"),
+        None => PathBuf::from("."),
+    }
+}
+
+fn main() {
+    let argomenti: Vec<String> = std::env::args().collect();
+    let valore = |nome: &str| argomenti.iter().position(|a| a == nome).and_then(|i| argomenti.get(i + 1)).cloned();
+    let porta: u16 = valore("--porta").and_then(|p| p.parse().ok()).unwrap_or(8080);
+    let percorso = valore("--db").map(PathBuf::from).unwrap_or_else(|| cartella_dati().join("notespese-server.db"));
+    if let Some(c) = percorso.parent() {
+        let _ = std::fs::create_dir_all(c);
+    }
+    let archivio = match notespese_core::sqlite::Db::open(&percorso).and_then(ArchivioServer::apri) {
+        Ok(mut a) => {
+            a.percorso = percorso.clone();
+            a
+        }
+        Err(e) => {
+            eprintln!("Database non aperto ({}): {e}", percorso.display());
+            std::process::exit(1);
+        }
+    };
+    let ascolto = match TcpListener::bind(("127.0.0.1", porta)) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("Porta {porta} non disponibile: {e}\nForse il server è già acceso, oppure prova con --porta 8081.");
+            std::process::exit(1);
+        }
+    };
+    let indirizzo = format!("http://localhost:{porta}");
+    println!("Note Spese FIS · server di prova");
+    println!("Pagine:   {indirizzo}");
+    println!("Database: {}", percorso.display());
+    println!("Nell'app del PC: Impostazioni › Server = {indirizzo}");
+    println!("Backup:   {} (uno al giorno)", backup::cartella(&percorso).display());
+    println!("Per spegnerlo chiudi questa finestra.");
+    backup::avvia_automatico(percorso.clone());
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("cmd").args(["/C", "start", "", &indirizzo]).spawn();
+    }
+    for c in ascolto.incoming() {
+        let Ok(mut s) = c else { continue };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
+        servi(&archivio, &mut s);
+    }
+}
+
+fn servi(a: &ArchivioServer, s: &mut TcpStream) {
+    let risposta = match Richiesta::leggi(s) {
+        Ok(r) => instrada(a, &r),
+        Err(e) => Risposta::testo(400, &e),
+    };
+    let _ = risposta.scrivi(s);
+}
+
+/// Una richiesta → la sua risposta.
+pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
+    let modulo = r.modulo();
+    let campo = |k: &str| modulo.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    // ---- collegamento dei PC e dei telefoni ----
+    match (r.metodo.as_str(), r.percorso.as_str()) {
+        ("POST", "/api/nota") => {
+            return match NotaInviata::decodifica(&String::from_utf8_lossy(&r.corpo)).and_then(|n| a.ricevi(&n)) {
+                Ok(()) => Risposta::testo(200, "ok"),
+                Err(e) => Risposta::testo(409, &e),
+            };
+        }
+        ("POST", "/api/stati") => {
+            return match a.stati(&campo("utente"), &campo("dispositivo")) {
+                Ok(st) => Risposta::testo(200, &codifica_stati(&st)),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/attiva") => {
+            return match a.attiva(&campo("codice"), &campo("dispositivo"), &campo("nome")) {
+                Ok(u) => Risposta::testo(200, &format!("{}\t{}", u.uuid, u.nome)),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/sincro/invia") => {
+            return match a.ricevi_record(&campo("utente"), &campo("dispositivo"), &campo("record")) {
+                Ok(n) => Risposta::testo(200, &n.to_string()),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/sincro/ricevi") => {
+            return match a.manda_record(&campo("utente"), &campo("dispositivo"), campo("dopo").parse().unwrap_or(0)) {
+                Ok(t) => Risposta::testo(200, &t),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/file/mancanti") => {
+            return match a.file_mancanti(&campo("utente"), &campo("dispositivo"), &campo("impronte")) {
+                Ok(t) => Risposta::testo(200, &t),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/file/invia") => {
+            let dati = notespese_core::invio::da_base64(&campo("dati")).unwrap_or_default();
+            return match a.ricevi_file(&campo("utente"), &campo("dispositivo"), &campo("impronta"), &dati) {
+                Ok(()) => Risposta::testo(200, "ok"),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        ("POST", "/api/file/scarica") => {
+            return match a.manda_file(&campo("utente"), &campo("dispositivo"), &campo("impronta")) {
+                Ok(d) => Risposta::testo(200, &notespese_core::invio::base64(&d)),
+                Err(e) => Risposta::testo(404, &e),
+            };
+        }
+        ("POST", "/entra") => {
+            return match Ruolo::da_codice(&campo("ruolo")) {
+                Some(ruolo) => Risposta::vai("/home").con_cookie("ruolo", ruolo.codice()),
+                None => Risposta::vai("/"),
+            };
+        }
+        ("GET", "/esci") => return Risposta::vai("/").con_cookie("ruolo", ""),
+        _ => {}
+    }
+    // ---- pagine: serve l'accesso ----
+    let Some(ruolo) = r.cookie("ruolo").and_then(|c| Ruolo::da_codice(&c)) else {
+        return Risposta::html(pagine::accesso());
+    };
+    let chi = ruolo.nome();
+    match (r.metodo.as_str(), r.percorso.as_str()) {
+        ("GET", "/") => Risposta::vai("/home"),
+        ("GET", "/home") => Risposta::html(pagine::home(a, ruolo, &r.param("avviso"), &r.param("errore"))),
+        ("GET", "/nota") => match pagine::dettaglio(a, ruolo, &r.param("id"), &r.param("errore")) {
+            Some(p) => Risposta::html(p),
+            None => Risposta::testo(404, "nota non trovata"),
+        },
+        ("GET", "/nota/pdf") => match a.pdf(&r.param("id")) {
+            Ok(Some(p)) if !p.is_empty() => Risposta::pdf(p, "nota-spese.pdf"),
+            _ => Risposta::testo(404, "PDF non trovato"),
+        },
+        ("POST", "/nota/azione") => {
+            let id = campo("id");
+            let azione = campo("azione");
+            let permesso = match ruolo {
+                Ruolo::Responsabile => ["Approvata", "Respinta"].contains(&azione.as_str()),
+                Ruolo::Amministrazione => ["Rimborsata", "Respinta"].contains(&azione.as_str()),
+                Ruolo::Amministratore => false,
+            };
+            if !permesso {
+                return Risposta::testo(403, "azione non permessa per questo ruolo");
+            }
+            match a.cambia_stato(&id, &azione, chi, &campo("motivo")) {
+                Ok(nuovo) => {
+                    let n = a.nota(&id).ok().flatten();
+                    let nome = n.map(|n| n.n.dipendente).unwrap_or_default();
+                    let testo = match nuovo.as_str() {
+                        "Approvata" => format!("Nota di {nome} approvata: solo carta aziendale, niente da rimborsare."),
+                        "Da rimborsare" => format!("Nota di {nome} approvata: passa all'Amministrazione per il rimborso."),
+                        "Respinta" => format!("Nota di {nome} respinta: la vedrà alla prossima sincronizzazione e la potrà correggere."),
+                        _ => format!("Nota di {nome} rimborsata e chiusa."),
+                    };
+                    Risposta::vai(&format!("/home?avviso={}", codifica_url(&testo)))
+                }
+                Err(e) => Risposta::vai(&format!("/nota?id={}&errore={}", codifica_url(&id), codifica_url(&e))),
+            }
+        }
+        ("GET", "/archivio") => Risposta::html(pagine::archivio(a, ruolo, &r.param("filtro"))),
+        ("GET", "/utenti") if ruolo == Ruolo::Amministratore => {
+            Risposta::html(pagine::utenti(a, &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per")))
+        }
+        ("POST", "/utenti/codice") if ruolo == Ruolo::Amministratore => {
+            let id = campo("id");
+            let nome = a.utenti().unwrap_or_default().into_iter().find(|u| u.uuid == id).map(|u| u.nome).unwrap_or_default();
+            let tipo = if campo("tipo") == "Telefono" { "Telefono" } else { "PC" };
+            match a.crea_codice(&id, tipo) {
+                Ok(c) => Risposta::vai(&format!("/utenti?codice={}&per={}", codifica_url(&c), codifica_url(&nome))),
+                Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+            }
+        }
+        ("POST", "/utenti/nuovo") if ruolo == Ruolo::Amministratore => match a.nuovo_utente(&campo("nome"), &campo("ruolo")) {
+            Ok(u) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(&format!("Utente {} creato.", u.nome)))),
+            Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+        },
+        ("GET", "/server") if ruolo == Ruolo::Amministratore => Risposta::html(pagine::server(a, &r.param("avviso"), &r.param("errore"))),
+        ("POST", "/server/backup") if ruolo == Ruolo::Amministratore => {
+            let seconda = a.impostazione("backup_seconda").unwrap_or_default();
+            let seconda = (!seconda.trim().is_empty()).then(|| PathBuf::from(seconda.trim()));
+            match backup::fai(&a.db, &a.percorso, seconda.as_deref()) {
+                Ok(f) => Risposta::vai(&format!("/server?avviso={}", codifica_url(&format!("Backup fatto: {}", f.display())))),
+                Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+            }
+        }
+        ("POST", "/server/seconda") if ruolo == Ruolo::Amministratore => match a.imposta("backup_seconda", campo("cartella").trim()) {
+            Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Seconda cartella dei backup salvata."))),
+            Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/utenti/ruolo") if ruolo == Ruolo::Amministratore => match a.imposta_ruolo(&campo("id"), &campo("ruolo")) {
+            Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Ruolo salvato."))),
+            Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/dispositivi/blocca") if ruolo == Ruolo::Amministratore => {
+            let blocca = campo("blocca") == "1";
+            match a.blocca(&campo("id"), blocca) {
+                Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(if blocca { "Dispositivo bloccato." } else { "Dispositivo sbloccato." }))),
+                Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+            }
+        }
+        _ => Risposta::testo(404, "pagina non trovata"),
+    }
+}
+
+#[cfg(test)]
+mod prove {
+    use super::*;
+    use notespese_core::invio::{RigaNota, StatoNota};
+    use std::io::{Read, Write};
+
+    /// Server vero su una porta libera, in un thread.
+    fn avvia() -> u16 {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let porta = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
+            for c in l.incoming() {
+                let Ok(mut s) = c else { continue };
+                servi(&a, &mut s);
+            }
+        });
+        porta
+    }
+
+    fn get(porta: u16, percorso: &str, ruolo: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", porta)).unwrap();
+        write!(s, "GET {percorso} HTTP/1.1\r\nHost: x\r\nCookie: ruolo={ruolo}\r\n\r\n").unwrap();
+        let mut r = String::new();
+        s.read_to_string(&mut r).unwrap();
+        let codice = r.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (codice, r)
+    }
+
+    fn post(porta: u16, percorso: &str, ruolo: &str, corpo: &str) -> (u16, String) {
+        let mut s = TcpStream::connect(("127.0.0.1", porta)).unwrap();
+        write!(s, "POST {percorso} HTTP/1.1\r\nHost: x\r\nCookie: ruolo={ruolo}\r\nContent-Length: {}\r\n\r\n{corpo}", corpo.len()).unwrap();
+        let mut r = String::new();
+        s.read_to_string(&mut r).unwrap();
+        let codice = r.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (codice, r)
+    }
+
+    #[test]
+    fn dal_pc_al_rimborso() {
+        let porta = avvia();
+        let url = format!("http://127.0.0.1:{porta}");
+        // l'amministratore crea l'utente e il codice; il PC si attiva
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Angelo+Mandaglio&ruolo=Tecnico");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        let i = pagina.find("name=\"id\" value=\"").unwrap() + 17;
+        let uuid = pagina[i..i + 36].to_string();
+        assert!(notespese_core::id::valido(&uuid));
+        let (c, risposta) = post(porta, "/utenti/codice", "amministratore", &format!("id={uuid}"));
+        assert_eq!(c, 303);
+        let j = risposta.find("codice=").unwrap() + 7;
+        let codice = &risposta[j..j + 9];
+        assert!(get(porta, &format!("/utenti?codice={codice}&per=Angelo"), "amministratore").1.contains(codice));
+        assert!(notespese_core::invio::attiva_dispositivo(&url, "ABCD-EFGH", "pc-114", "FIS-PC-114").is_err());
+        let (u, nome) = notespese_core::invio::attiva_dispositivo(&url, codice, "pc-114", "FIS-PC-114").unwrap();
+        assert_eq!((u.as_str(), nome.as_str()), (uuid.as_str(), "Angelo Mandaglio"));
+        let nota = NotaInviata {
+            trasferta: "t-chester".into(),
+            utente: uuid.clone(),
+            dipendente: "Angelo Mandaglio".into(),
+            dispositivo: "pc-114".into(),
+            commessa: "23018".into(),
+            luogo: "Chester (GB)".into(),
+            rimborso: 11567,
+            carta: 28789,
+            spese: vec![
+                RigaNota { esercente: "Drive 4 You <noleggio>".into(), euro: 10000, ..Default::default() },
+                RigaNota { data: "01/12/2026".into(), esercente: "Ясса".into(), importo: "74,00 BYN".into(), euro: 2252, ..Default::default() },
+                RigaNota { data: "01/12/2026".into(), esercente: "Ясса".into(), importo: "74,00 BYN".into(), euro: 2252, ..Default::default() },
+            ],
+            pdf: b"%PDF-1.4".to_vec(),
+            ..Default::default()
+        };
+        // il PC invia
+        notespese_core::invio::invia_nota(&url, &nota).unwrap();
+        // senza accesso: pagina di accesso
+        assert!(get(porta, "/home", "").1.contains("entra come"));
+        // il responsabile la vede, con il testo protetto
+        let (c, home) = get(porta, "/home", "responsabile");
+        assert_eq!(c, 200);
+        assert!(home.contains("Angelo Mandaglio") && home.contains("115,67 €"));
+        let (_, det) = get(porta, "/nota?id=t-chester", "responsabile");
+        assert!(det.contains("Drive 4 You &lt;noleggio&gt;") && det.contains("senza scontrino"));
+        assert!(det.contains("2 spese hanno stessa data") && det.matches("doppione?").count() == 2);
+        assert!(get(porta, "/nota/pdf?id=t-chester", "responsabile").1.ends_with("%PDF-1.4"));
+        // l'amministratore non approva; il responsabile respinge senza motivo: errore
+        assert_eq!(post(porta, "/nota/azione", "amministratore", "id=t-chester&azione=Approvata").0, 403);
+        assert!(post(porta, "/nota/azione", "responsabile", "id=t-chester&azione=Respinta&motivo=").1.contains("errore="));
+        post(porta, "/nota/azione", "responsabile", "id=t-chester&azione=Respinta&motivo=manca+lo+scontrino");
+        // il PC chiede lo stato
+        let st: Vec<StatoNota> = notespese_core::invio::stati_note(&url, &uuid, "pc-114").unwrap();
+        assert_eq!((st[0].stato.as_str(), st[0].motivo.as_str()), ("Respinta", "manca lo scontrino"));
+        // corregge e reinvia; approvata, controllata, rimborsata
+        notespese_core::invio::invia_nota(&url, &nota).unwrap();
+        post(porta, "/nota/azione", "responsabile", "id=t-chester&azione=Approvata");
+        assert_eq!(notespese_core::invio::stati_note(&url, &uuid, "pc-114").unwrap()[0].stato, "Da rimborsare");
+        assert!(get(porta, "/home", "amministrazione").1.contains("t-chester"));
+        post(porta, "/nota/azione", "amministrazione", "id=t-chester&azione=Rimborsata");
+        assert_eq!(notespese_core::invio::stati_note(&url, &uuid, "pc-114").unwrap()[0].stato, "Rimborsata");
+        // approvata: non si reinvia più
+        assert!(notespese_core::invio::invia_nota(&url, &nota).is_err());
+        // l'amministratore blocca il PC: il PC non riceve più gli stati
+        let (_, utenti) = get(porta, "/utenti", "amministratore");
+        assert!(utenti.contains("pc-114") && utenti.contains("FIS-PC-114"));
+        post(porta, "/dispositivi/blocca", "amministratore", "id=pc-114&blocca=1");
+        assert!(notespese_core::invio::stati_note(&url, &uuid, "pc-114").is_err());
+        // un responsabile non vede la pagina degli utenti
+        assert_eq!(get(porta, "/utenti", "responsabile").0, 404);
+        assert!(get(porta, "/server", "amministratore").1.contains("Backup adesso"));
+        assert_eq!(get(porta, "/server", "responsabile").0, 404);
+        assert!(get(porta, "/archivio?filtro=Rimborsata", "responsabile").1.contains("Angelo Mandaglio"));
+    }
+
+    /// PC e telefono dello stesso utente si scambiano i dati (e le foto)
+    /// attraverso il server.
+    #[test]
+    fn sincronizzazione_pc_telefono() {
+        use notespese_core::db::Archivio;
+        use notespese_core::modelli::{Commessa, Spesa, TipoGiustificativo, Trasferta};
+        let porta = avvia();
+        let url = format!("http://127.0.0.1:{porta}");
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Angelo+Mandaglio&ruolo=Tecnico");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        let i = pagina.find("name=\"id\" value=\"").unwrap() + 17;
+        let uuid = pagina[i..i + 36].to_string();
+        let codice = |tipo: &str| {
+            let r = post(porta, "/utenti/codice", "amministratore", &format!("id={uuid}&tipo={tipo}")).1;
+            let j = r.find("codice=").unwrap() + 7;
+            r[j..j + 9].to_string()
+        };
+        let cartella = std::env::temp_dir().join(format!("ns-sincro-{}", notespese_core::id::nuovo()));
+        let attiva = |nome: &str, tipo: &str| {
+            let a = Archivio::apri(&cartella.join(nome).join("notespese.db")).unwrap();
+            let (u, n) = notespese_core::invio::attiva_dispositivo(&url, &codice(tipo), &a.dispositivo, nome).unwrap();
+            a.attiva_utente(&u, &n).unwrap();
+            a
+        };
+        for d in ["pc", "telefono"] {
+            std::fs::create_dir_all(cartella.join(d)).unwrap();
+        }
+        let pc = attiva("pc", "PC");
+        let tel = attiva("telefono", "Telefono");
+        // sul PC: trasferta, spesa con la foto
+        let mut c = Commessa { numero: "23018".into(), ..Default::default() };
+        pc.salva_commessa(&mut c).unwrap();
+        let mut t = Trasferta::nuova(&c.uuid, "", notespese_core::data::Data::new(2026, 11, 28).unwrap(), "GB");
+        pc.salva_trasferta(&mut t).unwrap();
+        let mut sp = Spesa::nuova(&t.uuid, notespese_core::data::Data::new(2026, 11, 30).unwrap());
+        sp.esercente = "Made in Italy".into();
+        sp.importo = 52000;
+        pc.salva_spesa(&mut sp).unwrap();
+        let foto = include_bytes!("../../../assets/icons/add.png");
+        let g = pc.allega(&sp.uuid, foto, "scontrino.png", TipoGiustificativo::default()).unwrap();
+        let percorso_pc = cartella.join("pc").join("notespese.db");
+        let percorso_tel = cartella.join("telefono").join("notespese.db");
+        let e = notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert!(e.inviati > 10 && e.file_inviati == 1, "{e:?}");
+        // il telefono riceve tutto, anche la foto
+        let e = notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
+        assert!(e.ricevuti > 10 && e.file_ricevuti == 1, "{e:?}");
+        assert_eq!(tel.spese(&t.uuid).unwrap()[0].esercente, "Made in Italy");
+        assert_eq!(std::fs::read(cartella.join("telefono").join(&g.file)).unwrap(), foto);
+        // il telefono cambia la spesa, il PC la riceve
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let mut s2 = tel.spese(&t.uuid).unwrap()[0].clone();
+        s2.persone = 3;
+        tel.salva_spesa(&mut s2).unwrap();
+        let e = notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
+        assert_eq!(e.inviati, 1, "{e:?}");
+        let e = notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert!(e.ricevuti >= 1, "{e:?}");
+        assert_eq!(pc.spese(&t.uuid).unwrap()[0].persone, 3);
+        // di nuovo: niente da fare
+        let e = notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert_eq!((e.inviati, e.file_inviati, e.file_ricevuti), (0, 0, 0), "{e:?}");
+        // un dispositivo bloccato non sincronizza
+        post(porta, "/dispositivi/blocca", "amministratore", &format!("id={}&blocca=1", tel.dispositivo));
+        assert!(notespese_core::sincro::sincronizza(&percorso_tel, &url).is_err());
+        drop((pc, tel));
+        let _ = std::fs::remove_dir_all(&cartella);
+    }
+
+    #[test]
+    fn ora() {
+        assert_eq!(pagine::ora_italiana("2026-12-07T13:05:00Z"), "07/12/2026 14:05");
+        assert_eq!(pagine::ora_italiana("2026-07-01T23:30:00Z"), "02/07/2026 01:30");
+    }
+}

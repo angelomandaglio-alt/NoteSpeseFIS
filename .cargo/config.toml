@@ -1,0 +1,4 @@
+# Su Windows il runtime di Visual C++ viene incluso negli .exe:
+# i programmi partono su qualunque PC senza installare altro.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

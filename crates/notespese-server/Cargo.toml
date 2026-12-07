@@ -1,0 +1,10 @@
+[package]
+name = "notespese-server"
+description = "Server di Note Spese FIS: riceve le note spese dai PC (e dai telefoni), le fa approvare e rimborsare; pagine web per amministratore, responsabili e amministrazione."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+notespese-core = { path = "../notespese-core" }

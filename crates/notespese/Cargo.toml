@@ -1,0 +1,24 @@
+[package]
+name = "notespese"
+description = "Note Spese FIS – note spese e ore di trasferta"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "notespese"
+path = "src/main.rs"
+
+[dependencies]
+notespese-core = { path = "../notespese-core" }
+# Stesse versioni di PERES, Tekel e Mene (già nella cache di cargo):
+# il codice dell'interfaccia è scritto per egui/eframe 0.29.
+eframe = "=0.29.1"
+egui = "=0.29.1"
+# finestra "Salva con nome" (come PERES)
+rfd = "0.14"
+
+[build-dependencies]
+winresource = "0.1"
