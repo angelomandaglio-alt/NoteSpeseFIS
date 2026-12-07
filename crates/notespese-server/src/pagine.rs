@@ -411,6 +411,10 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
                 "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">Codice per attivare il PC</button></form>",
                 h(&u.uuid)
             );
+            let attiva_tel = format!(
+                "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"tipo\" value=\"Telefono\"><button style=\"height:32px;font-size:13px\">Codice per attivare il telefono</button></form>",
+                h(&u.uuid)
+            );
             format!(
                 "<tr><td><b>{}</b><br><span class=\"grigio\">{} dati e {} foto sincronizzati</span></td><td><form method=\"post\" action=\"/utenti/ruolo\" style=\"display:flex;gap:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><select name=\"ruolo\" aria-label=\"Ruolo\">{ruoli}</select><button class=\"btn-bianco\" style=\"height:36px\">Salva</button></form></td><td>{}</td><td>{}</td></tr>",
                 h(&u.nome),
@@ -418,7 +422,7 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
                 a.conta_record(&u.uuid).1,
                 h(&u.uuid),
                 format!("{}{attiva}", if pc.is_empty() { "<span class=\"grigio\">nessun PC attivato</span>".to_string() } else { pc }),
-                if tel.is_empty() { "<span class=\"grigio\">nessun telefono (QR quando ci sarà l'app Android)</span>".to_string() } else { tel },
+                format!("{}{attiva_tel}", if tel.is_empty() { "<span class=\"grigio\">nessun telefono attivato</span>".to_string() } else { tel }),
             )
         })
         .collect();
@@ -427,9 +431,9 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
     } else {
         format!(
             "<div class=\"azioni\" style=\"border:2px solid #1F5FA8\"><div style=\"display:flex;flex-direction:column;gap:6px\">
-            <span style=\"font-size:18px;font-weight:700\">Codice per attivare il PC di {}</span>
+            <span style=\"font-size:18px;font-weight:700\">Codice di attivazione per {}</span>
             <span style=\"font-size:40px;font-weight:700;letter-spacing:.12em;font-family:Consolas,monospace;color:#174A84\">{}</span>
-            <span class=\"sotto\">Nell'app del PC: alla prima apertura, oppure in Impostazioni › Attiva questo PC. Vale 10 minuti e una volta sola. Se l'utente aveva già un PC, quello viene bloccato.</span></div></div>",
+            <span class=\"sotto\">Si scrive nell'app (PC: alla prima apertura o in Impostazioni › Attiva questo PC; telefono: alla prima apertura). Vale 10 minuti e una volta sola. Se l'utente aveva già un dispositivo dello stesso tipo, quello viene bloccato.</span></div></div>",
             h(per),
             h(codice)
         )

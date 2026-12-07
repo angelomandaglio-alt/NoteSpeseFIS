@@ -4,6 +4,7 @@ members = [
     "crates/notespese-core",
     "crates/notespese",
     "crates/notespese-server",
+    "crates/notespese-android",
 ]
 
 [workspace.package]

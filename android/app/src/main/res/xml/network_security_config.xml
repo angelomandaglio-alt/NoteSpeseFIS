@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Prove: il server di prova risponde in http sulla rete locale. Sul server
+     vero il collegamento passa da WireGuard e HTTPS. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

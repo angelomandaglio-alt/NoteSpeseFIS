@@ -1,7 +1,8 @@
-//! Fuori da Windows (prove su Linux) SQLite è quello del sistema.
+//! Fuori da Windows e Android (prove su Linux) SQLite è quello del sistema.
 
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    if os != "windows" && os != "android" {
         println!("cargo:rustc-link-lib=sqlite3");
     }
 }

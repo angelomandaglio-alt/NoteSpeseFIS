@@ -1,0 +1,163 @@
+package it.fis.notespese
+
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** Colori del prototipo approvato. */
+object Tema {
+    val blu = Color(0xFF1F5FA8)
+    val sfondo = Color(0xFFF3F5F8)
+    val grigio = Color(0xFF5B6470)
+    val testo = Color(0xFF1B1F24)
+    val avviso = Color(0xFF8A5300)
+    val ok = Color(0xFF1E5E2E)
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Nucleo.esegui("apri", "cartella" to filesDir.resolve("dati").absolutePath)
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(primary = Tema.blu, background = Tema.sfondo)) {
+                App()
+            }
+        }
+    }
+}
+
+/** Una trasferta come arriva dalla libreria comune. */
+data class Trasferta(
+    val uuid: String, val commessa: String, val luogo: String, val paese: String,
+    val dal: String, val al: String, val stato: String, val nSpese: Int,
+    val totale: Long, val statoServer: String,
+)
+
+fun leggiTrasferte(t: String): List<Trasferta> = t.lines().filter { it.isNotBlank() }.map {
+    val f = it.split('\t') + List(10) { "" }
+    Trasferta(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7].toIntOrNull() ?: 0, f[8].toLongOrNull() ?: 0, f[9])
+}
+
+fun euro(cent: Long): String {
+    val s = "%,.2f".format(java.util.Locale.ITALY, cent / 100.0)
+    return "€ $s"
+}
+
+@Composable
+fun App() {
+    var stato by remember { mutableStateOf(Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())) }
+    if (stato["attivato"] == "1") {
+        Trasferte(nome = stato["nome"] ?: "")
+    } else {
+        Attivazione(serverIniziale = stato["server"] ?: "") {
+            stato = Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())
+        }
+    }
+}
+
+@Composable
+fun Barra(titolo: String, sotto: String) {
+    Column(Modifier.fillMaxWidth().background(Tema.blu).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(titolo, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        if (sotto.isNotEmpty()) Text(sotto, color = Color(0xFFD6E4F5), fontSize = 16.sp)
+    }
+}
+
+@Composable
+fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
+    var server by remember { mutableStateOf(serverIniziale.ifBlank { "http://" }) }
+    var codice by remember { mutableStateOf("") }
+    var errore by remember { mutableStateOf("") }
+    var occupato by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().background(Color.White).systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text("Note Spese FIS", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Tema.blu)
+        Text("Attiva questo telefono con il codice che ti dà l'amministratore (Utenti e dispositivi › «Codice per attivare il telefono»).", fontSize = 17.sp, color = Tema.testo)
+        OutlinedTextField(server, { server = it; errore = "" }, label = { Text("Server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        OutlinedTextField(codice, { codice = it.uppercase(); errore = "" }, label = { Text("Codice (es. 4K7P-92QM)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+        if (errore.isNotEmpty()) Text(errore, color = Tema.avviso, fontSize = 15.sp)
+        Button(
+            onClick = {
+                occupato = true
+                scope.launch {
+                    val nome = "${Build.MANUFACTURER} ${Build.MODEL}"
+                    val r = withContext(Dispatchers.IO) { Nucleo.esegui("attiva", "server" to server.trim(), "codice" to codice.trim(), "nome" to nome) }
+                    occupato = false
+                    r.onSuccess { attivato() }.onFailure { errore = it.message ?: "attivazione non riuscita" }
+                }
+            },
+            enabled = !occupato && codice.count { it.isLetterOrDigit() } == 8,
+            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp),
+        ) { Text(if (occupato) "Attivazione…" else "Attiva", fontSize = 17.sp) }
+        Text("Il codice vale 10 minuti e una volta sola. Per la prova sul PC: avvia il server con «--rete» e scrivi l'indirizzo del PC, es. http://192.168.1.20:8080", fontSize = 14.sp, color = Tema.grigio)
+    }
+}
+
+@Composable
+fun Trasferte(nome: String) {
+    var elenco by remember { mutableStateOf(listOf<Trasferta>()) }
+    var esito by remember { mutableStateOf("") }
+    var occupato by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    fun ricarica() { elenco = Nucleo.esegui("trasferte").map { leggiTrasferte(it) }.getOrDefault(emptyList()) }
+    fun sincronizza() {
+        occupato = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
+            occupato = false
+            esito = r.fold({ "Sincronizzato: $it" }, { "Non sincronizzato: ${it.message}" })
+            ricarica()
+        }
+    }
+    LaunchedEffect(Unit) { ricarica(); sincronizza() }
+    Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
+        Barra("Trasferte", "$nome · FIS Impianti")
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
+            if (elenco.isEmpty()) item { Text("Nessuna trasferta: si creano sul PC (per ora) e arrivano con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
+            items(elenco, key = { it.uuid }) { t ->
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${t.commessa} - ${t.luogo.ifBlank { t.paese }} (${t.paese})", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(euro(t.totale), fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(if (t.al.isNotEmpty()) "${t.dal} – ${t.al}" else "dal ${t.dal}", fontSize = 18.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${t.nSpese} spese", fontSize = 14.sp, color = Tema.grigio)
+                            if (t.statoServer.isNotEmpty()) Text(t.statoServer, fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                                color = if (t.statoServer == "Respinta") Tema.avviso else Tema.blu)
+                        }
+                    }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (esito.isNotEmpty()) Text(esito, fontSize = 14.sp, color = Tema.grigio)
+            Button(onClick = { sincronizza() }, enabled = !occupato, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
+                Text(if (occupato) "Sincronizzazione…" else "Sincronizza", fontSize = 17.sp)
+            }
+        }
+    }
+}

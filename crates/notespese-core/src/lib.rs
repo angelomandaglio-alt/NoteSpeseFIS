@@ -27,8 +27,8 @@
 //! | [`cambi`]       | Cambi di riferimento (BCE, banche centrali) e indicativi       |
 //! | [`marchio`]     | Nome dell'azienda, sottotitolo, progettista                   |
 
-// Su Windows il motore SQLite viene da libsqlite3-sys (compilato nell'exe).
-#[cfg(windows)]
+// Su Windows e Android il motore SQLite viene da libsqlite3-sys (compilato dentro).
+#[cfg(any(windows, target_os = "android"))]
 extern crate libsqlite3_sys;
 
 pub mod aci;

@@ -7,7 +7,8 @@
 //!
 //! Avvio: `notespese-server.exe [--porta 8080] [--db percorso\server.db]`,
 //! poi nel browser `http://localhost:8080`. Ascolta solo su questo PC
-//! (127.0.0.1): per la prova non è raggiungibile da altri.
+//! (127.0.0.1): per la prova non è raggiungibile da altri. Con `--rete`
+//! ascolta su tutta la rete (per provare il telefono sullo stesso Wi-Fi).
 
 mod archivio;
 mod backup;
@@ -34,6 +35,9 @@ fn main() {
     let argomenti: Vec<String> = std::env::args().collect();
     let valore = |nome: &str| argomenti.iter().position(|a| a == nome).and_then(|i| argomenti.get(i + 1)).cloned();
     let porta: u16 = valore("--porta").and_then(|p| p.parse().ok()).unwrap_or(8080);
+    // di base solo questo PC; «--rete» lo apre alla rete (es. il telefono sul Wi-Fi)
+    let rete = argomenti.iter().any(|a| a == "--rete");
+    let indirizzo_ascolto = if rete { "0.0.0.0" } else { "127.0.0.1" };
     let percorso = valore("--db").map(PathBuf::from).unwrap_or_else(|| cartella_dati().join("notespese-server.db"));
     if let Some(c) = percorso.parent() {
         let _ = std::fs::create_dir_all(c);
@@ -48,7 +52,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let ascolto = match TcpListener::bind(("127.0.0.1", porta)) {
+    let ascolto = match TcpListener::bind((indirizzo_ascolto, porta)) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("Porta {porta} non disponibile: {e}\nForse il server è già acceso, oppure prova con --porta 8081.");
@@ -58,6 +62,9 @@ fn main() {
     let indirizzo = format!("http://localhost:{porta}");
     println!("Note Spese FIS · server di prova");
     println!("Pagine:   {indirizzo}");
+    if rete {
+        println!("In rete:  anche dagli altri dispositivi, con l'indirizzo di questo PC (es. http://192.168.1.20:{porta})");
+    }
     println!("Database: {}", percorso.display());
     println!("Nell'app del PC: Impostazioni › Server = {indirizzo}");
     println!("Backup:   {} (uno al giorno)", backup::cartella(&percorso).display());

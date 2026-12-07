@@ -1,0 +1,14 @@
+[package]
+name = "notespese-android"
+description = "Ponte tra l'app Android (Kotlin, Compose) e la libreria comune notespese-core: una sola funzione JNI, comandi di testo."
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "notespese"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+notespese-core = { path = "../notespese-core" }

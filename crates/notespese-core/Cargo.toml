@@ -11,3 +11,7 @@ build = "build.rs"
 # come in PERES: stessa versione, già nella cache di cargo.
 [target.'cfg(windows)'.dependencies]
 libsqlite3-sys = { version = "0.30", features = ["bundled"] }
+
+# Anche su Android: le app non possono usare l'SQLite del sistema.
+[target.'cfg(target_os = "android")'.dependencies]
+libsqlite3-sys = { version = "0.30", features = ["bundled"] }
