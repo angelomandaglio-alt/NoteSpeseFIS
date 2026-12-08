@@ -56,6 +56,7 @@ pub mod ore;
 pub mod pdf;
 pub mod png;
 pub mod qr;
+pub mod qr_scrittura;
 pub mod qr_fiscale;
 pub mod sincro;
 pub mod sqlite;

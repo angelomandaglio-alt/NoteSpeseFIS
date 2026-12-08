@@ -393,7 +393,7 @@ fn testo_dispositivo(d: &Dispositivo) -> String {
     )
 }
 
-pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per: &str) -> String {
+pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per: &str, tipo: &str) -> String {
     let dispositivi = a.dispositivi().unwrap_or_default();
     let righe: String = a
         .utenti()
@@ -428,12 +428,34 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
         .collect();
     let riquadro_codice = if codice.is_empty() {
         String::new()
+    } else if tipo == "Telefono" {
+        // telefono: il QR porta indirizzo del server, codice e utente
+        let server = indirizzo_telefoni(a);
+        let qr = notespese_core::qr_scrittura::svg(&notespese_core::invio::qr_attivazione(&server, codice, per), 240).unwrap_or_default();
+        let solo_qui = if a.impostazione("ascolto_rete").as_deref() == Some("1") {
+            String::new()
+        } else {
+            "<span style=\"color:#9A5B00;font-weight:700\">Il server ascolta solo su questo PC: per il telefono va acceso con --rete.</span>".to_string()
+        };
+        format!(
+            "<div class=\"azioni\" style=\"border:2px solid #1F5FA8;align-items:flex-start\"><div style=\"background:#fff;padding:6px;border:1px solid #D0D7E2;border-radius:8px\">{qr}</div>
+            <div style=\"display:flex;flex-direction:column;gap:6px;flex:1 1 300px\">
+            <span style=\"font-size:18px;font-weight:700\">Attivazione del telefono di {}</span>
+            <span style=\"font-size:15px\">Nell'app del telefono tocca <b>Inquadra il QR</b> e inquadra questo codice: il telefono prende da solo l'indirizzo del server, il codice e il nome.</span>
+            <span style=\"font-size:14px\">Server: <b style=\"font-family:Consolas,monospace\">{}</b> · <a href=\"/server\">cambia</a></span>
+            <span style=\"font-size:14px\">Codice, se lo scrivi a mano: <b style=\"font-size:22px;letter-spacing:.12em;font-family:Consolas,monospace;color:#174A84\">{}</b></span>
+            {solo_qui}
+            <span class=\"sotto\">Il telefono deve poter raggiungere il server: stessa rete (o VPN) e porta aperta nel firewall. Prova prima aprendo l'indirizzo nel browser del telefono. Il codice vale 10 minuti e una volta sola; se l'utente aveva già un telefono, quello viene bloccato.</span></div></div>",
+            h(per),
+            h(&server),
+            h(codice)
+        )
     } else {
         format!(
             "<div class=\"azioni\" style=\"border:2px solid #1F5FA8\"><div style=\"display:flex;flex-direction:column;gap:6px\">
             <span style=\"font-size:18px;font-weight:700\">Codice di attivazione per {}</span>
             <span style=\"font-size:40px;font-weight:700;letter-spacing:.12em;font-family:Consolas,monospace;color:#174A84\">{}</span>
-            <span class=\"sotto\">Si scrive nell'app (PC: alla prima apertura o in Impostazioni › Attiva questo PC; telefono: alla prima apertura). Vale 10 minuti e una volta sola. Se l'utente aveva già un dispositivo dello stesso tipo, quello viene bloccato.</span></div></div>",
+            <span class=\"sotto\">Si scrive nell'app del PC (alla prima apertura o in Impostazioni › Attiva questo PC). Vale 10 minuti e una volta sola. Se l'utente aveva già un PC, quello viene bloccato.</span></div></div>",
             h(per),
             h(codice)
         )
@@ -447,6 +469,30 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
         <div class=\"carta\"><table><tr><th>Utente</th><th>Ruolo</th><th>PC</th><th>Telefono</th></tr>{righe}</table></div>"
     );
     con_menu(a, Ruolo::Amministratore, "utenti", "Utenti", avviso, errore, &contenuto)
+}
+
+/// Indirizzo del server come lo vedono i telefoni: quello scritto in «Server
+/// e backup», altrimenti l'indirizzo di rete di questo PC con la porta.
+pub fn indirizzo_telefoni(a: &ArchivioServer) -> String {
+    if let Some(i) = a.impostazione("indirizzo_telefoni").filter(|i| !i.trim().is_empty()) {
+        return i;
+    }
+    let porta = a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into());
+    format!("http://{}:{porta}", ip_di_questo_pc())
+}
+
+/// Indirizzo IP con cui questo PC esce sulla rete (non manda niente: chiede
+/// solo al sistema quale scheda userebbe).
+fn ip_di_questo_pc() -> String {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .and_then(|u| {
+            u.connect("10.254.254.254:9")?;
+            u.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .ok()
+        .filter(|ip| ip != "0.0.0.0")
+        .unwrap_or_else(|| "localhost".into())
 }
 
 /// Pagina «Server e backup» (amministratore): dove sono database e backup,
@@ -474,11 +520,17 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
         <span class=\"sotto\" style=\"font-size:13px\">Il backup si fa anche da solo, una volta al giorno, finché il server è acceso.</span></form>
         <form class=\"azioni\" method=\"post\" action=\"/server/seconda\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Seconda cartella (es. un disco di rete nei backup aziendali)</span>
         <input name=\"cartella\" value=\"{}\" placeholder=\"es. \\\\server\\backup\\notespese\"></label><button class=\"btn-bianco\">Salva</button></form>
+        <form class=\"azioni\" method=\"post\" action=\"/server/indirizzo\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo per i telefoni (va nel QR di attivazione)</span>
+        <input name=\"indirizzo\" value=\"{}\" placeholder=\"{}\"></label><button class=\"btn-bianco\">Salva</button>
+        <span class=\"sotto\" style=\"font-size:13px\">Vuoto = l'indirizzo di questo PC, trovato da solo ({}).</span></form>
         <div class=\"carta\"><table><tr><th>Data</th><th class=\"n\">Dimensione</th><th>Tipo</th><th>File</th></tr>{righe}</table></div>",
         h(&a.percorso.display().to_string()),
         h(&ultimo),
         h(&cartella.display().to_string()),
         h(&seconda),
+        h(&a.impostazione("indirizzo_telefoni").unwrap_or_default()),
+        h(&format!("http://{}:{}", ip_di_questo_pc(), a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()))),
+        h(&format!("http://{}:{}", ip_di_questo_pc(), a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()))),
     );
     con_menu(a, Ruolo::Amministratore, "server", "Server e backup", avviso, errore, &contenuto)
 }

@@ -51,6 +51,12 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
         *g = Some(Aperto { archivio, database });
         return Ok(String::new());
     }
+    // QR di attivazione inquadrato: server, codice, utente
+    if comando == "leggi_qr" {
+        let q = notespese_core::invio::leggi_qr_attivazione(&campo(a, "testo"))
+            .ok_or("questo QR non è di Note Spese: inquadra quello nella pagina Utenti e dispositivi del server")?;
+        return Ok(format!("server={}&codice={}&utente={}", enc(&q.server), enc(&q.codice), enc(&q.utente)));
+    }
     let ap = g.as_mut().ok_or("archivio non aperto")?;
     let ar = &mut ap.archivio;
     match comando {

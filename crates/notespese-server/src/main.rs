@@ -52,6 +52,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // servono alla pagina degli utenti per il QR dei telefoni
+    let _ = archivio.imposta("ascolto_porta", &porta.to_string());
+    let _ = archivio.imposta("ascolto_rete", if rete { "1" } else { "0" });
     let ascolto = match TcpListener::bind((indirizzo_ascolto, porta)) {
         Ok(l) => l,
         Err(e) => {
@@ -197,14 +200,14 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         }
         ("GET", "/archivio") => Risposta::html(pagine::archivio(a, ruolo, &r.param("filtro"))),
         ("GET", "/utenti") if ruolo == Ruolo::Amministratore => {
-            Risposta::html(pagine::utenti(a, &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per")))
+            Risposta::html(pagine::utenti(a, &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per"), &r.param("tipo")))
         }
         ("POST", "/utenti/codice") if ruolo == Ruolo::Amministratore => {
             let id = campo("id");
             let nome = a.utenti().unwrap_or_default().into_iter().find(|u| u.uuid == id).map(|u| u.nome).unwrap_or_default();
             let tipo = if campo("tipo") == "Telefono" { "Telefono" } else { "PC" };
             match a.crea_codice(&id, tipo) {
-                Ok(c) => Risposta::vai(&format!("/utenti?codice={}&per={}", codifica_url(&c), codifica_url(&nome))),
+                Ok(c) => Risposta::vai(&format!("/utenti?codice={}&per={}&tipo={tipo}", codifica_url(&c), codifica_url(&nome))),
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
@@ -223,6 +226,10 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         }
         ("POST", "/server/seconda") if ruolo == Ruolo::Amministratore => match a.imposta("backup_seconda", campo("cartella").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Seconda cartella dei backup salvata."))),
+            Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/server/indirizzo") if ruolo == Ruolo::Amministratore => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
+            Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Indirizzo per i telefoni salvato."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
         },
         ("POST", "/utenti/ruolo") if ruolo == Ruolo::Amministratore => match a.imposta_ruolo(&campo("id"), &campo("ruolo")) {
@@ -293,6 +300,10 @@ mod prove {
         let j = risposta.find("codice=").unwrap() + 7;
         let codice = &risposta[j..j + 9];
         assert!(get(porta, &format!("/utenti?codice={codice}&per=Angelo"), "amministratore").1.contains(codice));
+        // telefono: la pagina mostra il QR con server, codice e utente
+        let tel = get(porta, &format!("/utenti?codice={codice}&per=Angelo&tipo=Telefono"), "amministratore").1;
+        assert!(tel.contains("<svg") && tel.contains("Inquadra il QR") && tel.contains(codice));
+        assert!(get(porta, "/server", "amministratore").1.contains("Indirizzo per i telefoni"));
         assert!(notespese_core::invio::attiva_dispositivo(&url, "ABCD-EFGH", "pc-114", "FIS-PC-114").is_err());
         let (u, nome) = notespese_core::invio::attiva_dispositivo(&url, codice, "pc-114", "FIS-PC-114").unwrap();
         assert_eq!((u.as_str(), nome.as_str()), (uuid.as_str(), "Angelo Mandaglio"));

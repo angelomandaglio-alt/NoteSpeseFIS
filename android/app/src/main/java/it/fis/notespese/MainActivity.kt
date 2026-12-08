@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -23,6 +24,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 /** Colori del prototipo approvato. */
 object Tema {
@@ -87,31 +91,60 @@ fun Barra(titolo: String, sotto: String) {
 fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
     var server by remember { mutableStateOf(serverIniziale.ifBlank { "http://" }) }
     var codice by remember { mutableStateOf("") }
+    var utente by remember { mutableStateOf("") }
     var errore by remember { mutableStateOf("") }
     var occupato by remember { mutableStateOf(false) }
+    var aMano by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val contesto = LocalContext.current
+    fun attiva() {
+        occupato = true
+        errore = ""
+        scope.launch {
+            val nome = "${Build.MANUFACTURER} ${Build.MODEL}"
+            val r = withContext(Dispatchers.IO) { Nucleo.esegui("attiva", "server" to server.trim(), "codice" to codice.trim(), "nome" to nome) }
+            occupato = false
+            r.onSuccess { attivato() }.onFailure { errore = it.message ?: "attivazione non riuscita"; aMano = true }
+        }
+    }
+    fun inquadra() {
+        val opzioni = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(contesto, opzioni).startScan()
+            .addOnSuccessListener { b ->
+                Nucleo.esegui("leggi_qr", "testo" to (b.rawValue ?: ""))
+                    .onSuccess { t ->
+                        val c = Nucleo.campi(t)
+                        server = c["server"] ?: server
+                        codice = c["codice"] ?: ""
+                        utente = c["utente"] ?: ""
+                        attiva()
+                    }
+                    .onFailure { errore = it.message ?: "QR non valido" }
+            }
+            .addOnFailureListener { errore = "Fotocamera non disponibile (${it.message}). Scrivi indirizzo e codice a mano."; aMano = true }
+    }
     Column(Modifier.fillMaxSize().background(Color.White).systemBarsPadding().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Note Spese FIS", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Tema.blu)
-        Text("Attiva questo telefono con il codice che ti dà l'amministratore (Utenti e dispositivi › «Codice per attivare il telefono»).", fontSize = 17.sp, color = Tema.testo)
-        OutlinedTextField(server, { server = it; errore = "" }, label = { Text("Server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
-        OutlinedTextField(codice, { codice = it.uppercase(); errore = "" }, label = { Text("Codice (es. 4K7P-92QM)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+        Text("Attiva questo telefono: inquadra il QR che l'amministratore apre sul server (Utenti e dispositivi › «Codice per attivare il telefono»).", fontSize = 17.sp, color = Tema.testo)
+        Button(onClick = { inquadra() }, enabled = !occupato, modifier = Modifier.fillMaxWidth().height(60.dp), shape = RoundedCornerShape(14.dp)) {
+            Text(if (occupato) "Attivazione…" else "Inquadra il QR", fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        }
+        if (utente.isNotEmpty()) Text("Utente: $utente · Server: ${server.trim()}", fontSize = 15.sp, color = Tema.grigio)
         if (errore.isNotEmpty()) Text(errore, color = Tema.avviso, fontSize = 15.sp)
-        Button(
-            onClick = {
-                occupato = true
-                scope.launch {
-                    val nome = "${Build.MANUFACTURER} ${Build.MODEL}"
-                    val r = withContext(Dispatchers.IO) { Nucleo.esegui("attiva", "server" to server.trim(), "codice" to codice.trim(), "nome" to nome) }
-                    occupato = false
-                    r.onSuccess { attivato() }.onFailure { errore = it.message ?: "attivazione non riuscita" }
-                }
-            },
-            enabled = !occupato && codice.count { it.isLetterOrDigit() } == 8,
-            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp),
-        ) { Text(if (occupato) "Attivazione…" else "Attiva", fontSize = 17.sp) }
-        Text("Il codice vale 10 minuti e una volta sola. Per la prova sul PC: avvia il server con «--rete» e scrivi l'indirizzo del PC, es. http://192.168.1.20:8080", fontSize = 14.sp, color = Tema.grigio)
+        if (!aMano) {
+            TextButton(onClick = { aMano = true }) { Text("Scrivi indirizzo e codice a mano", fontSize = 16.sp) }
+        } else {
+            OutlinedTextField(server, { server = it; errore = "" }, label = { Text("Server") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+            OutlinedTextField(codice, { codice = it.uppercase(); errore = "" }, label = { Text("Codice (es. 4K7P-92QM)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters))
+            OutlinedButton(
+                onClick = { attiva() },
+                enabled = !occupato && codice.count { it.isLetterOrDigit() } == 8,
+                modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
+            ) { Text("Attiva", fontSize = 17.sp) }
+        }
+        Text("Il telefono deve raggiungere il server: stessa rete (o VPN). Prova: apri l'indirizzo del server nel browser del telefono, deve comparire la pagina di Note Spese. Il codice vale 10 minuti e una volta sola.", fontSize = 14.sp, color = Tema.grigio)
     }
 }
 

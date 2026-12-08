@@ -386,7 +386,22 @@ pub fn chiama(url: &str, metodo: &str, percorso: &str, corpo: &str) -> Result<(u
         None => (resto.to_string(), String::new()),
     };
     let indirizzo = if host.contains(':') { host.clone() } else { format!("{host}:80") };
-    let mut s = TcpStream::connect(&indirizzo).map_err(|e| format!("server {host} non raggiungibile: {e}"))?;
+    let non_raggiungibile = |e: String| format!("server {host} non raggiungibile ({e}): controlla di essere sulla rete giusta (o in VPN) e che il firewall del server lasci passare la porta");
+    let indirizzi: Vec<std::net::SocketAddr> = std::net::ToSocketAddrs::to_socket_addrs(&indirizzo).map_err(|e| non_raggiungibile(e.to_string()))?.collect();
+    let mut ultimo = String::from("indirizzo sconosciuto");
+    let mut aperto = None;
+    for a in &indirizzi {
+        // attesa breve: se il server non risponde in 10 secondi non risponderà più
+        match TcpStream::connect_timeout(a, Duration::from_secs(10)) {
+            Ok(s) => {
+                aperto = Some(s);
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::TimedOut => ultimo = "nessuna risposta in 10 secondi".into(),
+            Err(e) => ultimo = e.to_string(),
+        }
+    }
+    let mut s = aperto.ok_or_else(|| non_raggiungibile(ultimo))?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(30)));
     let richiesta = format!(
         "{metodo} {base}{percorso} HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
@@ -399,6 +414,29 @@ pub fn chiama(url: &str, metodo: &str, percorso: &str, corpo: &str) -> Result<(u
     let (testa, corpo) = testo.split_once("\r\n\r\n").ok_or("risposta del server non valida")?;
     let codice = testa.split_whitespace().nth(1).and_then(|c| c.parse().ok()).ok_or("risposta del server non valida")?;
     Ok((codice, corpo.to_string()))
+}
+
+/// Testo del QR per attivare un telefono: tutto quello che serve all'app
+/// (indirizzo del server, codice, utente). Si legge con [`leggi_qr_attivazione`].
+pub fn qr_attivazione(server: &str, codice: &str, utente: &str) -> String {
+    format!("notespese:attiva?v=1&server={}&codice={}&utente={}", codifica_url(server.trim()), codifica_url(codice), codifica_url(utente))
+}
+
+/// Dati letti da un QR di attivazione.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct QrAttivazione {
+    pub server: String,
+    pub codice: String,
+    pub utente: String,
+}
+
+/// Legge il testo di un QR di attivazione (`None` se è un altro QR).
+pub fn leggi_qr_attivazione(testo: &str) -> Option<QrAttivazione> {
+    let dati = testo.trim().strip_prefix("notespese:attiva?")?;
+    let campi = campi_modulo(dati);
+    let c = |k: &str| campi.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap_or_default();
+    let q = QrAttivazione { server: c("server"), codice: c("codice"), utente: c("utente") };
+    (!q.server.is_empty() && !q.codice.is_empty()).then_some(q)
 }
 
 /// Manda la nota spese al server.
@@ -433,6 +471,26 @@ pub fn stati_note(url: &str, utente: &str, dispositivo: &str) -> Result<Vec<Stat
 
 #[cfg(test)]
 mod prove {
+
+    #[test]
+    fn qr_di_attivazione() {
+        let t = qr_attivazione("http://10.105.197.132:8080", "4K7P-92QM", "Angelo Mandaglio");
+        let q = leggi_qr_attivazione(&t).unwrap();
+        assert_eq!((q.server.as_str(), q.codice.as_str(), q.utente.as_str()), ("http://10.105.197.132:8080", "4K7P-92QM", "Angelo Mandaglio"));
+        assert!(leggi_qr_attivazione("https://www.fis.it").is_none());
+        assert!(crate::qr_scrittura::codifica(&t).is_some());
+    }
+
+    #[test]
+    fn server_spento_risponde_subito() {
+        // porta chiusa: errore chiaro, senza aspettare
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let porta = l.local_addr().unwrap().port();
+        drop(l);
+        let e = chiama(&format!("http://127.0.0.1:{porta}"), "GET", "/", "").unwrap_err();
+        assert!(e.contains("non raggiungibile") && e.contains("firewall"), "{e}");
+    }
+
     use super::*;
 
     #[test]

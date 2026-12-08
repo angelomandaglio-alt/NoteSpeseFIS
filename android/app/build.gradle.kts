@@ -12,8 +12,8 @@ android {
         applicationId = "it.fis.notespese"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     // chiave fissa per le prove: ogni nuova versione si installa sopra la vecchia
@@ -43,4 +43,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // lettore dei QR di Google Play: apre la sua fotocamera, nessun permesso da chiedere
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
