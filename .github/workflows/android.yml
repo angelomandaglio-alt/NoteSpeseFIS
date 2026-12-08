@@ -1,11 +1,15 @@
 # App Android: libreria comune in Rust per il telefono + app Compose → APK.
-# Si scarica da Actions › l'ultima esecuzione › Artifacts › NoteSpese-apk.
+# Dal telefono: Releases › «Ultima versione» › NoteSpeseFIS.apk (si installa
+# direttamente). Anche in Actions › l'ultima esecuzione › Artifacts.
 name: App Android
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   apk:
@@ -42,3 +46,14 @@ jobs:
         with:
           name: NoteSpese-apk
           path: android/app/build/outputs/apk/debug/*.apk
+
+      - name: Pubblica l'APK in «Ultima versione» (per scaricarlo dal telefono)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk NoteSpeseFIS.apk
+          gh release delete ultima-versione --yes --cleanup-tag || true
+          gh release create ultima-versione NoteSpeseFIS.apk \
+            --title "Ultima versione" \
+            --notes "App Note Spese FIS compilata da ${GITHUB_SHA::7} il $(date '+%d/%m/%Y %H:%M') (UTC). Tocca NoteSpeseFIS.apk per scaricarla e installarla." \
+            --latest
