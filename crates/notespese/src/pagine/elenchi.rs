@@ -13,6 +13,7 @@ use notespese_core::db::Archivio;
 use notespese_core::modelli::{Elenco, Voce};
 
 use super::auto::PaginaAuto;
+use super::festivi::PaginaFestivi;
 use super::paesi_valute::PaginaCodici;
 use super::{finestra_conferma, Conferma};
 use crate::ui::tendina::TipoCodice;
@@ -34,6 +35,9 @@ pub struct PaginaElenchi {
     /// «Auto propria e tabelle ACI» scelta nell'elenco di sinistra.
     auto_scelta: bool,
     auto: PaginaAuto,
+    /// «Festivi aziendali» (patrono…) scelti nell'elenco di sinistra.
+    festivi_scelti: bool,
+    festivi: PaginaFestivi,
     /// Nome dell'utente di questo PC in modifica (`None`: non caricato).
     nome_utente: Option<String>,
     /// Indirizzo del server in modifica (`None`: non caricato).
@@ -54,6 +58,8 @@ impl Default for PaginaElenchi {
             codici: PaginaCodici::default(),
             auto_scelta: false,
             auto: PaginaAuto::default(),
+            festivi_scelti: false,
+            festivi: PaginaFestivi::default(),
             nome_utente: None,
             server_url: None,
             attivazione: super::Attivazione::default(),
@@ -176,23 +182,31 @@ impl PaginaElenchi {
             // le persone non si gestiscono qui: c'è solo l'utente di questo PC
             for e in Elenco::TUTTI.into_iter().filter(|e| *e != Elenco::Persone) {
                 if ui
-                    .selectable_label(self.codici_scelti.is_none() && !self.auto_scelta && self.elenco == e, e.nome())
+                    .selectable_label(self.codici_scelti.is_none() && !self.auto_scelta && !self.festivi_scelti && self.elenco == e, e.nome())
                     .clicked()
                 {
                     self.elenco = e;
                     self.codici_scelti = None;
                     self.auto_scelta = false;
+                    self.festivi_scelti = false;
                 }
             }
             for (tipo, nome) in [(TipoCodice::Paese, "Paesi (valuta, fuso, alfabeto)"), (TipoCodice::Valuta, "Valute")] {
                 if ui.selectable_label(self.codici_scelti == Some(tipo), nome).clicked() {
                     self.codici_scelti = Some(tipo);
                     self.auto_scelta = false;
+                    self.festivi_scelti = false;
                 }
             }
             ui.add_space(6.0);
             if ui.selectable_label(self.auto_scelta, "Auto propria e tabelle ACI").clicked() {
                 self.auto_scelta = true;
+                self.codici_scelti = None;
+                self.festivi_scelti = false;
+            }
+            if ui.selectable_label(self.festivi_scelti, "Festivi aziendali (patrono)").clicked() {
+                self.festivi_scelti = true;
+                self.auto_scelta = false;
                 self.codici_scelti = None;
             }
             });
@@ -218,6 +232,10 @@ impl PaginaElenchi {
     fn parte_destra(&mut self, ui: &mut egui::Ui, a: &Archivio, icone: &Icone, stato: &mut Stato) {
             if self.auto_scelta {
                 self.auto.mostra(ui, a, icone, stato);
+                return;
+            }
+            if self.festivi_scelti {
+                self.festivi.mostra(ui, a, icone, stato);
                 return;
             }
             if let Some(tipo) = self.codici_scelti {
@@ -311,6 +329,7 @@ impl PaginaElenchi {
     pub fn finestre(&mut self, ctx: &egui::Context, a: &Archivio, stato: &mut Stato) {
         self.codici.finestre(ctx, a, stato);
         self.auto.finestre(ctx, a, stato);
+        self.festivi.finestre(ctx, a, stato);
         if let Some(c) = &self.conferma {
             match finestra_conferma(ctx, c) {
                 Some(true) => {

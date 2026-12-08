@@ -24,6 +24,7 @@ mod chilometri;
 mod commesse;
 mod conferma;
 mod elenchi;
+mod festivi;
 mod foglio_ore;
 mod giustificativi;
 mod paesi_valute;

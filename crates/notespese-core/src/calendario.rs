@@ -57,6 +57,17 @@ const FISSE: [(u32, u32, &str, i32); 11] = [
 ];
 
 impl Calendario {
+    /// Festività nazionali di un anno (data e nome), senza le domeniche.
+    pub fn nazionali(anno: i32) -> Vec<(Data, String)> {
+        let vuoto = Calendario::default();
+        let inizio = Data::new(anno, 1, 1).expect("1 gennaio");
+        (0..366)
+            .map(|i| inizio.piu_giorni(i))
+            .filter(|d| d.anno == anno)
+            .filter_map(|d| vuoto.festivita(d).map(|n| (d, n)))
+            .collect()
+    }
+
     /// Nome della festività nazionale o aggiunta, se il giorno lo è.
     pub fn festivita(&self, d: Data) -> Option<String> {
         for (m, g, nome, dal) in FISSE {
@@ -120,5 +131,8 @@ mod tests {
         };
         assert_eq!(c.tipo(d(2026, 12, 7)), TipoGiorno::Festivo);
         assert_eq!(c.festivita(d(2026, 12, 7)).as_deref(), Some("Sant'Ambrogio"));
+        let n = Calendario::nazionali(2026);
+        assert!(n.iter().any(|(g, nome)| *g == d(2026, 4, 6) && nome == "Lunedì dell'Angelo"), "{n:?}");
+        assert!(!n.iter().any(|(g, _)| *g == d(2026, 12, 7)));
     }
 }

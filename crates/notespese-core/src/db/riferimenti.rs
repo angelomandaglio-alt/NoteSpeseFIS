@@ -124,6 +124,49 @@ impl Archivio {
         Ok(u)
     }
 
+    /// Festivi aggiunti (patrono, chiusure), con il loro UUID, in ordine di data.
+    pub fn festivi_aggiunti(&self) -> Result<Vec<(String, FestivoAggiunto)>, String> {
+        Ok(self
+            .db
+            .query(
+                "SELECT uuid,mese,giorno,anno,descrizione FROM festivi WHERE cancellato=0 ORDER BY mese,giorno,anno",
+                &[],
+            )?
+            .iter()
+            .map(|r| {
+                (
+                    s(r, 0),
+                    FestivoAggiunto {
+                        mese: r[1].as_i64() as u32,
+                        giorno: r[2].as_i64() as u32,
+                        anno: r[3].as_opt_i64().map(|a| a as i32),
+                        descrizione: s(r, 4),
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// Aggiunge un festivo controllando la data (es. il 7 dicembre, Sant'Ambrogio).
+    pub fn nuovo_festivo(&self, f: &FestivoAggiunto) -> Result<String, String> {
+        if f.descrizione.trim().is_empty() {
+            return Err("scrivi il nome della festa (es. Sant'Ambrogio)".into());
+        }
+        // 29 febbraio ammesso solo se l'anno è indicato (e bisestile)
+        if Data::new(f.anno.unwrap_or(2024), f.mese, f.giorno).is_none() {
+            return Err("data non valida".into());
+        }
+        if self.festivi_aggiunti()?.iter().any(|(_, g)| g.mese == f.mese && g.giorno == f.giorno && (g.anno.is_none() || g.anno == f.anno)) {
+            return Err("questo giorno è già tra i festivi aggiunti".into());
+        }
+        self.aggiungi_festivo(&FestivoAggiunto { descrizione: f.descrizione.trim().to_string(), ..f.clone() })
+    }
+
+    /// Toglie un festivo aggiunto.
+    pub fn elimina_festivo(&self, uuid: &str) -> Result<(), String> {
+        self.cancella("festivi", uuid)
+    }
+
     /// Regole del contratto valide in una data (le più recenti non future).
     pub fn regole(&self, il: Data) -> Result<Regole, String> {
         Ok(self
@@ -255,5 +298,25 @@ mod tests {
         sp.cambio = 1.2;
         a.salva_spesa(&mut sp).unwrap();
         assert!(a.elimina_valuta("GBP").is_err());
+    }
+}
+
+#[cfg(test)]
+mod prove_festivi {
+    use super::*;
+    use crate::calendario::TipoGiorno;
+
+    #[test]
+    fn patrono_aggiunto_e_tolto() {
+        let a = Archivio::memoria().unwrap();
+        let f = FestivoAggiunto { mese: 12, giorno: 7, anno: None, descrizione: "Sant'Ambrogio".into() };
+        let u = a.nuovo_festivo(&f).unwrap();
+        assert!(a.nuovo_festivo(&f).is_err());
+        assert!(a.nuovo_festivo(&FestivoAggiunto { giorno: 31, mese: 11, ..f.clone() }).is_err());
+        let lunedi = Data::new(2026, 12, 7).unwrap();
+        assert_eq!(a.calendario().unwrap().tipo(lunedi), TipoGiorno::Festivo);
+        a.elimina_festivo(&u).unwrap();
+        assert!(a.festivi_aggiunti().unwrap().is_empty());
+        assert_eq!(a.calendario().unwrap().tipo(lunedi), TipoGiorno::Feriale);
     }
 }
