@@ -12,8 +12,8 @@ android {
         applicationId = "it.fis.notespese"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.4.4"
+        versionCode = 10
+        versionName = "0.5.0"
     }
 
     // chiave fissa per le prove: ogni nuova versione si installa sopra la vecchia
@@ -53,5 +53,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")
     // «Parto da qui» nei percorsi in auto
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // mappa per scegliere partenza e arrivo (OpenStreetMap, senza chiavi)
+    implementation("org.osmdroid:osmdroid-android:6.1.20")
     implementation("androidx.compose.material:material-icons-core")
 }

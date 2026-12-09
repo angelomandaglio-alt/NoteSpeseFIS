@@ -29,8 +29,14 @@ import kotlinx.coroutines.launch
 class EditorPercorso(campi: Map<String, String>) {
     var campi by mutableStateOf(campi)
     var errore by mutableStateOf("")
-    /** Partenza presa con «Parto da qui»: si usa per calcolare i km. */
-    var partenzaGps by mutableStateOf<Punto?>(null)
+    /** Punti trovati sulla mappa (indirizzo scelto, «Parto da qui», punto sulla mappa): i km si calcolano da qui. */
+    var puntoDa by mutableStateOf<Punto?>(null)
+    var puntoA by mutableStateOf<Punto?>(null)
+    fun punto(campo: String) = if (campo == "arrivo") puntoA else puntoDa
+    fun scegli(campo: String, testo: String, p: Punto) {
+        if (campo == "arrivo") puntoA = p else puntoDa = p
+        metti(campo, testo)
+    }
     val nuovo get() = campi["uuid"].isNullOrEmpty()
     val modificabile get() = campi["modificabile"] == "1"
     fun metti(k: String, v: String) { campi = campi + (k to v); errore = "" }
@@ -106,7 +112,7 @@ fun SchermataPercorsi(trasferta: String, modificabile: Boolean, vai: (Schermo) -
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
+fun SchermataPercorso(e: EditorPercorso, vai: (Schermo) -> Unit, indietro: () -> Unit) {
     val contesto = LocalContext.current
     val scope = rememberCoroutineScope()
     val c = e.campi
@@ -123,8 +129,8 @@ fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
         occupato = "Calcolo i km sulla mappa…"
         scope.launch {
             runCatching {
-                val da = e.partenzaGps ?: Mappa.trova(e.campi["partenza"].orEmpty())
-                val a = Mappa.trova(e.campi["arrivo"].orEmpty())
+                val da = e.puntoDa ?: Mappa.trova(e.campi["partenza"].orEmpty())
+                val a = e.puntoA ?: Mappa.trova(e.campi["arrivo"].orEmpty())
                 Mappa.km(da, a)
             }.onSuccess { km ->
                 e.campi = e.campi + ("suggeriti" to km.toString()) + ("km" to km.toString())
@@ -138,8 +144,7 @@ fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
         scope.launch {
             runCatching {
                 val p = Mappa.qui(contesto)
-                e.partenzaGps = p
-                e.metti("partenza", Mappa.indirizzo(contesto, p))
+                e.scegli("partenza", Mappa.indirizzo(contesto, p), p)
             }.onFailure { e.errore = it.message ?: "posizione non disponibile" }
             occupato = ""
         }
@@ -183,22 +188,16 @@ fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(6.dp),
                 ) { Text(c["data"].orEmpty(), fontSize = 17.sp, color = Tema.testo, modifier = Modifier.fillMaxWidth()) }
             }
-            // partenza con «Parto da qui»
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Partenza", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(c["partenza"].orEmpty(), { e.metti("partenza", it); e.partenzaGps = null }, readOnly = ro, singleLine = true,
-                        placeholder = { Text("es. Hotel Moxy, Chester") }, modifier = Modifier.weight(1f), textStyle = LocalTextStyle.current.copy(fontSize = 17.sp))
-                    if (!ro) OutlinedButton(onClick = {
-                        permesso.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-                    }, enabled = occupato.isEmpty(), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Parto da qui", fontSize = 14.sp) }
-                }
+            // partenza e arrivo: indirizzi proposti, «Parto da qui», punto sulla mappa
+            CampoLuogo(e, "partenza", "Partenza", "es. Hotel Moxy, Chester", ro)
+            if (!ro) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    permesso.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }, enabled = occupato.isEmpty()) { Text("Parto da qui", fontSize = 15.sp) }
+                OutlinedButton(onClick = { vai(Schermo.Mappa(e, "partenza")) }) { Text("Punto sulla mappa", fontSize = 15.sp) }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Arrivo", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                OutlinedTextField(c["arrivo"].orEmpty(), { e.metti("arrivo", it) }, readOnly = ro, singleLine = true,
-                    placeholder = { Text("es. Shottonmill, cantiere") }, modifier = Modifier.fillMaxWidth(), textStyle = LocalTextStyle.current.copy(fontSize = 17.sp))
-            }
+            CampoLuogo(e, "arrivo", "Arrivo", "es. Shottonmill, cantiere", ro)
+            if (!ro) OutlinedButton(onClick = { vai(Schermo.Mappa(e, "arrivo")) }) { Text("Punto sulla mappa", fontSize = 15.sp) }
             // km con «Calcola km»
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Km (solo andata)", fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -206,7 +205,7 @@ fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
                     OutlinedTextField(c["km"].orEmpty(), { v -> e.metti("km", v.filter { it.isDigit() }) }, readOnly = ro, singleLine = true,
                         placeholder = { Text("0") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.weight(1f), textStyle = LocalTextStyle.current.copy(fontSize = 17.sp))
-                    if (!ro) OutlinedButton(onClick = { calcola() }, enabled = occupato.isEmpty() && c["arrivo"].orEmpty().isNotBlank() && (c["partenza"].orEmpty().isNotBlank() || e.partenzaGps != null),
+                    if (!ro) OutlinedButton(onClick = { calcola() }, enabled = occupato.isEmpty() && c["arrivo"].orEmpty().isNotBlank() && (c["partenza"].orEmpty().isNotBlank() || e.puntoDa != null),
                         contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Calcola km", fontSize = 14.sp) }
                 }
                 if (c["suggeriti"].orEmpty().isNotEmpty()) Text("Suggerimento della mappa: ${c["suggeriti"]} km. È solo una proposta: puoi cambiarlo.", fontSize = 13.sp, color = Tema.grigio)
@@ -261,6 +260,46 @@ fun SchermataPercorso(e: EditorPercorso, indietro: () -> Unit) {
                     },
                     modifier = Modifier.weight(2f).height(52.dp), shape = RoundedCornerShape(14.dp),
                 ) { Text("Salva il percorso", fontSize = 17.sp) }
+            }
+        }
+    }
+}
+
+
+/** Partenza o arrivo: mentre scrivi, propone gli indirizzi trovati sulla mappa. */
+@Composable
+private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esempio: String, ro: Boolean) {
+    val contesto = LocalContext.current
+    val testo = e.campi[campo].orEmpty()
+    val trovato = e.punto(campo) != null
+    var proposte by remember { mutableStateOf(emptyList<Indirizzo>()) }
+    LaunchedEffect(testo, trovato) {
+        proposte = emptyList()
+        if (ro || trovato || testo.trim().length < 3) return@LaunchedEffect
+        kotlinx.coroutines.delay(600) // aspetta che smetti di scrivere
+        proposte = Mappa.cerca(contesto, testo)
+    }
+    val verde = Color(0xFF1E5E2E)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(etichetta, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        OutlinedTextField(
+            testo, { v -> e.metti(campo, v); if (campo == "arrivo") e.puntoA = null else e.puntoDa = null },
+            readOnly = ro, singleLine = true, placeholder = { Text(esempio) }, modifier = Modifier.fillMaxWidth(),
+            textStyle = LocalTextStyle.current.copy(fontSize = 17.sp),
+            colors = if (trovato) OutlinedTextFieldDefaults.colors(focusedBorderColor = verde, unfocusedBorderColor = verde) else OutlinedTextFieldDefaults.colors(),
+        )
+        if (trovato) Text("Trovato sulla mappa", fontSize = 13.sp, color = verde, fontWeight = FontWeight.Bold)
+        if (proposte.isNotEmpty()) {
+            Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp), modifier = Modifier.fillMaxWidth()) {
+                Text("Indirizzi trovati sulla mappa: tocca quello giusto", fontSize = 12.sp, color = Tema.grigio,
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFFF4F6F8)).padding(horizontal = 12.dp, vertical = 6.dp))
+                proposte.forEach { p ->
+                    HorizontalDivider(color = Color(0xFFE3E7EC))
+                    Column(Modifier.fillMaxWidth().clickable { e.scegli(campo, p.completo, p.punto); proposte = emptyList() }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(p.nome, fontSize = 16.sp)
+                        if (p.dove.isNotBlank()) Text(p.dove, fontSize = 13.sp, color = Tema.grigio)
+                    }
+                }
             }
         }
     }

@@ -18,6 +18,11 @@ import java.util.Locale
 /** Un punto sulla mappa. */
 data class Punto(val lat: Double, val lon: Double)
 
+/** Indirizzo trovato sulla mappa: nome (via, luogo), dove (città, paese), punto. */
+data class Indirizzo(val nome: String, val dove: String, val punto: Punto) {
+    val completo get() = if (dove.isBlank()) nome else "$nome, $dove"
+}
+
 /**
  * Km suggeriti con OpenStreetMap (come sul PC): Nominatim trova i luoghi,
  * OSRM calcola la strada. È solo una proposta: i km si possono cambiare.
@@ -46,6 +51,38 @@ object Mappa {
         val r = JSONObject(scarica(u)).optJSONArray("routes")
         if (r == null || r.length() == 0) error("strada non trovata")
         Math.round(r.getJSONObject(0).getDouble("distance") / 1000.0).toInt()
+    }
+
+    /**
+     * Indirizzi che corrispondono al testo scritto (al massimo 5): prima il
+     * servizio di indirizzi del telefono (Google), poi OpenStreetMap (Photon).
+     */
+    suspend fun cerca(c: Context, testo: String): List<Indirizzo> = withContext(Dispatchers.IO) {
+        val t = testo.trim()
+        if (t.length < 3) return@withContext emptyList()
+        val daGoogle = runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(c, Locale.getDefault()).getFromLocationName(t, 5).orEmpty().mapNotNull { a ->
+                val linea = a.getAddressLine(0) ?: return@mapNotNull null
+                val (nome, dove) = linea.split(",", limit = 2).let { it[0].trim() to it.getOrElse(1) { "" }.trim() }
+                Indirizzo(nome, dove, Punto(a.latitude, a.longitude))
+            }
+        }.getOrDefault(emptyList())
+        if (daGoogle.isNotEmpty()) return@withContext daGoogle
+        runCatching {
+            val q = URLEncoder.encode(t, "UTF-8")
+            val f = JSONObject(scarica("https://photon.komoot.io/api/?limit=5&q=$q")).getJSONArray("features")
+            (0 until f.length()).map { i ->
+                val o = f.getJSONObject(i)
+                val p = o.getJSONObject("properties")
+                val xy = o.getJSONObject("geometry").getJSONArray("coordinates")
+                val via = listOf(p.optString("street"), p.optString("housenumber")).filter { it.isNotBlank() }.joinToString(" ")
+                val nome = p.optString("name").ifBlank { via }
+                val dove = listOf(if (nome == via) "" else via, p.optString("postcode"), p.optString("city"), p.optString("country"))
+                    .filter { it.isNotBlank() }.joinToString(", ")
+                Indirizzo(nome, dove, Punto(xy.getDouble(1), xy.getDouble(0)))
+            }.filter { it.nome.isNotBlank() }
+        }.getOrDefault(emptyList())
     }
 
     /** Posizione attuale (serve il permesso di posizione). */

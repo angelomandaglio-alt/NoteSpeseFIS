@@ -99,7 +99,8 @@ fun Navigazione(nome: String) {
         is Schermo.Spesa -> SchermataSpesa(s.editor, opzioni, ::vai, ::indietro)
         is Schermo.Foto -> SchermataFoto(s.editor, s.indice, ::indietro)
         is Schermo.Percorsi -> SchermataPercorsi(s.trasferta, s.modificabile, ::vai, ::indietro)
-        is Schermo.Percorso -> SchermataPercorso(s.editor, ::indietro)
+        is Schermo.Percorso -> SchermataPercorso(s.editor, ::vai, ::indietro)
+        is Schermo.Mappa -> SchermataMappa(s.editor, s.campo, ::indietro)
     }
 }
 
