@@ -24,6 +24,7 @@ mod chilometri;
 mod commesse;
 mod conferma;
 mod elenchi;
+mod carte_aziendali;
 mod festivi;
 mod foglio_ore;
 mod giustificativi;

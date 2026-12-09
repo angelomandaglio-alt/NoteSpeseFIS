@@ -191,6 +191,16 @@ fn usa_dati_qr(
             }
         }
     }
+    // pagamento dalle ultime 4 cifre della carta (ricevuta del POS)
+    if let Some(cifre) = &d.carta {
+        if let Ok(Some(p)) = a.pagamento_dalla_carta(cifre) {
+            if e.s.pagamento != p {
+                e.s.pagamento = p;
+                e.da_controllare.insert("pagamento");
+                n += 1;
+            }
+        }
+    }
     // i campi cambiati restano «da controllare»
     for (campo, prima, ora) in [
         ("data", &prima.0, &e.data),
@@ -638,8 +648,12 @@ impl PaginaSpese {
 
                     ui.label("Pagata con");
                     ui.horizontal(|ui| {
+                        let prima = e.s.pagamento;
                         ui.radio_value(&mut e.s.pagamento, Pagamento::CartaAziendale, "Carta aziendale");
                         ui.radio_value(&mut e.s.pagamento, Pagamento::FinanzePrivate, "Finanze private (da rimborsare)");
+                        if e.s.pagamento != prima || segno(ui, e, "pagamento", false) {
+                            e.da_controllare.remove("pagamento");
+                        }
                     });
                     ui.label("Persone");
                     ui.add(egui::DragValue::new(&mut e.s.persone).range(1..=99));

@@ -992,6 +992,7 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
     let categoria = categoria(&tutto, ctx, ora);
 
     DatiQr {
+        carta: ultime_cifre_carta(&tutto),
         formato: "testo dello scontrino".into(),
         paese: paese_letto.map(|(p, _)| p.to_string()),
         data,
@@ -1005,6 +1006,29 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
         ricevuta_carta,
         importo_incerto: incerto,
     }
+}
+
+/// Ultime 4 cifre della carta stampate sulla ricevuta del POS, dopo le
+/// cifre nascoste: «PAN ************6529», «****t**6828», «XXXX XXXX 1234».
+pub fn ultime_cifre_carta(testo: &str) -> Option<String> {
+    for riga in testo.lines() {
+        let c: Vec<char> = riga.chars().collect();
+        for i in 0..c.len() {
+            // almeno 4 caratteri di copertura (* X x • ★), poi 4 cifre e basta
+            if i + 4 > c.len() || !c[i..i + 4].iter().all(|x| x.is_ascii_digit()) {
+                continue;
+            }
+            if c.get(i + 4).is_some_and(|x| x.is_ascii_digit()) || (i > 0 && c[i - 1].is_ascii_digit()) {
+                continue;
+            }
+            let prima: String = c[..i].iter().collect();
+            let coperti = prima.chars().rev().take(20).filter(|x| matches!(x, '*' | 'X' | 'x' | '•' | '★' | '#' | '∗')).count();
+            if coperti >= 4 {
+                return Some(c[i..i + 4].iter().collect());
+            }
+        }
+    }
+    None
 }
 
 /// Paese (e valuta) riconosciuti dal testo: codici fiscali, città, nomi.
@@ -1494,6 +1518,10 @@ mod tests {
         assert_eq!(d.esercente.as_deref(), Some("FARMACIA DI SEREGNO SAN"));
         assert_eq!(d.importo, Some(13_400));
         assert!(d.ricevuta_carta);
+        assert_eq!(ultime_cifre_carta("&***★ ****t**6828"), Some("6828".into()));
+        assert_eq!(ultime_cifre_carta("PAN ************6529"), Some("6529".into()));
+        assert_eq!(ultime_cifre_carta("4830 **** **** 8782"), Some("8782".into()));
+        assert_eq!(ultime_cifre_carta("TOTALE 12,50\nSTAN 932944"), None);
     }
 
 }

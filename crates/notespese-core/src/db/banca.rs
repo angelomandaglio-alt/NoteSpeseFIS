@@ -82,6 +82,13 @@ impl Archivio {
                 *gia.entry(chiave(m)).or_default() += 1;
             }
             let (mut nuovi, mut doppi) = (0, 0);
+            // la carta dell'estratto conto è aziendale: si ricorda (ultime 4 cifre)
+            let mut viste = std::collections::HashSet::new();
+            for m in movimenti {
+                if viste.insert(m.carta.clone()) {
+                    self.ricorda_carta(&m.carta, "")?;
+                }
+            }
             for m in movimenti {
                 match gia.get_mut(&chiave(m)) {
                     Some(n) if *n > 0 => {

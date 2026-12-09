@@ -137,7 +137,7 @@ pub fn esegui(ar: &Archivio, comando: &str, a: &[(String, String)]) -> Option<Re
             let (c, nota, controlla) = cambio(ar, &campo(a, "valuta"), giorno);
             Ok(modulo(&[("cambio", c), ("nota", nota), ("controlla", if controlla { "1" } else { "0" }.into())]))
         }
-        "foto_aggiunta" => Ok(foto_aggiunta(a)),
+        "foto_aggiunta" => Ok(foto_aggiunta(ar, a)),
         "salva_spesa" => salva_spesa(ar, a),
         "elimina_spesa" => elimina_spesa(ar, &campo(a, "uuid")),
         "allega" => allega(ar, a),
@@ -362,6 +362,16 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
     if controlla && !marche.contains(&"cambio") {
         marche.push("cambio");
     }
+    // pagamento dalle ultime 4 cifre della carta (ricevuta del POS)
+    if let Some(cifre) = dal_testo.carta.as_ref().or(dal_qr.carta.as_ref()) {
+        if let Some(p) = ar.pagamento_dalla_carta(cifre)? {
+            if campo(&prima, "pagamento") != p.codice() {
+                marche.push("pagamento");
+            }
+            metti(&mut f, "pagamento", p.codice().into());
+            metti(&mut f, "nota_pagamento", format!("carta …{cifre}: {}", if p == Pagamento::CartaAziendale { "è la carta aziendale" } else { "non è una carta aziendale" }));
+        }
+    }
     metti(&mut f, "origine", Origine::Foto.codice().into());
     if dal_testo.ricevuta_carta && dal_qr.importo.is_none() {
         metti(&mut f, "avviso", "Sembra la ricevuta del POS: se c'è, fotografa anche lo scontrino.".into());
@@ -379,8 +389,23 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
 
 /// Foto aggiunta a una spesa: se è la ricevuta del POS, la spesa è pagata
 /// con la carta (aziendale, da controllare). Ritorna i campi da cambiare.
-fn foto_aggiunta(a: &[(String, String)]) -> String {
-    if dal_testo_ricevuta(&campo(a, "testo")) && campo(a, "pagamento") != Pagamento::CartaAziendale.codice() {
+fn foto_aggiunta(ar: &Archivio, a: &[(String, String)]) -> String {
+    let testo = campo(a, "testo");
+    // le cifre della carta decidono, se le carte aziendali sono segnate
+    if let Some(cifre) = notespese_core::lettura::ultime_cifre_carta(&testo) {
+        if let Ok(Some(p)) = ar.pagamento_dalla_carta(&cifre) {
+            if campo(a, "pagamento") == p.codice() {
+                return String::new();
+            }
+            let avviso = if p == Pagamento::CartaAziendale {
+                format!("Ricevuta della carta aziendale …{cifre}: pagamento messo a «Carta aziendale».")
+            } else {
+                format!("La carta …{cifre} non è tra le carte aziendali: pagamento messo a «Finanze private».")
+            };
+            return modulo(&[("pagamento", p.codice().into()), ("marca", "pagamento".into()), ("avviso", avviso)]);
+        }
+    }
+    if dal_testo_ricevuta(&testo) && campo(a, "pagamento") != Pagamento::CartaAziendale.codice() {
         return modulo(&[
             ("pagamento", Pagamento::CartaAziendale.codice().into()),
             ("marca", "pagamento".into()),
@@ -498,6 +523,19 @@ mod prove {
         let tutte = coppie(&esegui(&a, "leggi_scontrino", &g2).unwrap().unwrap());
         assert_eq!(campo(&tutte, "valuta"), "EUR", "{tutte:?}");
         assert!(campo(&tutte, "marche").split(',').any(|x| x == "valuta"));
+
+        // carte aziendali: le cifre della ricevuta decidono il pagamento
+        a.ricorda_carta("4830 **** **** 8782", "").unwrap();
+        let mio = coppie(&esegui(&a, "foto_aggiunta", &[("testo".into(), "PAN ************6828\nTRANSAZIONE ESEGUITA".into()), ("pagamento".into(), "aziendale".into())]).unwrap().unwrap());
+        assert_eq!(campo(&mio, "pagamento"), "privato", "{mio:?}");
+        let mut g3 = solo.clone();
+        g3.retain(|(k, _)| k != "pagamento");
+        g3.push(("pagamento".into(), "privato".into()));
+        g3.push(("qr".into(), String::new()));
+        g3.push(("testo".into(), "AUTOGRILL\nTOTALE 11,40\nPAN ************8782\nIMPORTO EUR 11,40".into()));
+        let az = coppie(&esegui(&a, "leggi_scontrino", &g3).unwrap().unwrap());
+        assert_eq!(campo(&az, "pagamento"), "aziendale", "{az:?}");
+        assert!(campo(&az, "marche").contains("pagamento"));
 
         // salvataggio: serve la categoria
         let mut s = l.clone();

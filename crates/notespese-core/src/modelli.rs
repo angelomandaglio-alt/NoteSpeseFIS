@@ -610,6 +610,16 @@ pub struct TariffaKm {
     pub fonte: String,
 }
 
+/// Carta aziendale dell'utente: basta conoscere le ultime 4 cifre per
+/// riconoscere le spese pagate con lei (ricevute del POS, pagamenti contactless).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CartaAziendale {
+    pub uuid: String,
+    pub persona: String,
+    pub intestatario: String,
+    pub ultime4: String,
+}
+
 /// Percorso con l'auto propria (una riga della nota spese).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Percorso {

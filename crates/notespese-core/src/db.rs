@@ -46,6 +46,7 @@ pub(crate) use crate::sqlite::{Db, Row, Value};
 mod assenze;
 mod banca;
 mod cambi;
+mod carte;
 mod chilometri;
 mod commesse;
 mod giustificativi;

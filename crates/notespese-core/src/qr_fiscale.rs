@@ -42,6 +42,8 @@ pub struct DatiQr {
     pub ricevuta_carta: bool,
     /// Il totale non è scritto come tale: è ricostruito (da controllare bene).
     pub importo_incerto: bool,
+    /// Ultime 4 cifre della carta con cui si è pagato (ricevute del POS).
+    pub carta: Option<String>,
 }
 
 impl DatiQr {
@@ -60,7 +62,7 @@ impl DatiQr {
                 }
             )*};
         }
-        se_manca!(paese, data, ora, valuta, esercente, partita_iva, iva, categoria);
+        se_manca!(paese, data, ora, valuta, esercente, partita_iva, iva, categoria, carta);
         if self.importo.is_none() {
             self.importo = altro.importo;
             self.importo_incerto = altro.importo_incerto;
@@ -255,6 +257,7 @@ fn russia(t: &str) -> Option<DatiQr> {
     par(&p, &["fn"])?;
     let (data, ora) = data_ora(tt);
     Some(DatiQr {
+        carta: None,
         formato: "Russia – ФНС".into(),
         paese: Some("RU".into()),
         data,
@@ -271,6 +274,7 @@ fn upi(t: &str) -> Option<DatiQr> {
     }
     let p = parametri(t);
     Some(DatiQr {
+        carta: None,
         formato: "India – UPI".into(),
         paese: Some("IN".into()),
         importo: par(&p, &["am"]).and_then(importo),
@@ -288,6 +292,7 @@ fn portogallo(t: &str) -> Option<DatiQr> {
     let c = |k: &str| campi.iter().find(|(a, _)| *a == k).map(|(_, v)| *v);
     let (data, _) = data_ora(c("F")?);
     Some(DatiQr {
+        carta: None,
         formato: "Portogallo – ATCUD".into(),
         paese: Some(c("C").filter(|p| p.len() == 2).unwrap_or("PT").to_string()),
         data,
@@ -308,6 +313,7 @@ fn austria(t: &str) -> Option<DatiQr> {
     let (data, ora) = data_ora(p[4]);
     let totale: i64 = p[5..10].iter().filter_map(|v| importo(v)).sum();
     Some(DatiQr {
+        carta: None,
         formato: "Austria – RKSV".into(),
         paese: Some("AT".into()),
         data,
@@ -330,6 +336,7 @@ fn india_gst(t: &str) -> Option<DatiQr> {
     }
     let (data, _) = data_ora(&json(&corpo, "DocDt")?);
     Some(DatiQr {
+        carta: None,
         formato: "India – fattura GST".into(),
         paese: Some("IN".into()),
         data,
@@ -359,6 +366,7 @@ fn zatca(t: &str) -> Option<DatiQr> {
     }
     let (data, ora) = data_ora(&campi[&3]);
     Some(DatiQr {
+        carta: None,
         formato: "Arabia Saudita – ZATCA".into(),
         paese: Some("SA".into()),
         data,
@@ -398,6 +406,7 @@ fn link(t: &str) -> Option<DatiQr> {
         return None;
     }
     Some(DatiQr {
+        carta: None,
         formato: formato.into(),
         paese: paese.map(str::to_string),
         data,
