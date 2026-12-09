@@ -265,6 +265,13 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
                 val pronta = Foto.prepara(contesto, f)
                 val testo = Foto.leggiTesto(contesto, pronta)
                 e.foto.add(FotoSpesa(pronta.absolutePath, nuova = FotoNuova(pronta.absolutePath, testo, "")))
+                // ricevuta del POS: la spesa è pagata con la carta
+                val r = Nucleo.campi(Nucleo.esegui("foto_aggiunta", "testo" to testo, "pagamento" to (e.campi["pagamento"] ?: "")).getOrDefault(""))
+                r["pagamento"]?.let { p ->
+                    e.campi = e.campi + ("pagamento" to p)
+                    r["marca"]?.let { e.marche = e.marche + it }
+                    e.errore = r["avviso"].orEmpty()
+                }
             }.onFailure { e.errore = it.message ?: "foto non riuscita" }
             occupato = false
         }

@@ -137,6 +137,7 @@ pub fn esegui(ar: &Archivio, comando: &str, a: &[(String, String)]) -> Option<Re
             let (c, nota, controlla) = cambio(ar, &campo(a, "valuta"), giorno);
             Ok(modulo(&[("cambio", c), ("nota", nota), ("controlla", if controlla { "1" } else { "0" }.into())]))
         }
+        "foto_aggiunta" => Ok(foto_aggiunta(a)),
         "salva_spesa" => salva_spesa(ar, a),
         "elimina_spesa" => elimina_spesa(ar, &campo(a, "uuid")),
         "allega" => allega(ar, a),
@@ -221,6 +222,8 @@ fn nuova_spesa(ar: &Archivio, trasferta: &str) -> Result<String, String> {
     }
     let t = ar.trasferta(trasferta)?.ok_or("trasferta non trovata")?;
     let mut s = Spesa::nuova(trasferta, oggi());
+    // come sul PC: di base pagata con la carta aziendale (si cambia se serve)
+    s.pagamento = Pagamento::CartaAziendale;
     s.paese = t.paese.clone();
     s.valuta = valuta_del_paese(ar, &t.paese);
     let (c, nota, controlla) = cambio(ar, &s.valuta, s.data);
@@ -362,6 +365,19 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
     Ok(f.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect::<Vec<_>>().join("&"))
 }
 
+/// Foto aggiunta a una spesa: se è la ricevuta del POS, la spesa è pagata
+/// con la carta (aziendale, da controllare). Ritorna i campi da cambiare.
+fn foto_aggiunta(a: &[(String, String)]) -> String {
+    if dal_testo_ricevuta(&campo(a, "testo")) && campo(a, "pagamento") != Pagamento::CartaAziendale.codice() {
+        return modulo(&[
+            ("pagamento", Pagamento::CartaAziendale.codice().into()),
+            ("marca", "pagamento".into()),
+            ("avviso", "La foto sembra la ricevuta della carta: pagamento messo a «Carta aziendale». Se era la tua carta, cambialo.".into()),
+        ]);
+    }
+    String::new()
+}
+
 fn salva_spesa(ar: &Archivio, a: &[(String, String)]) -> Result<String, String> {
     let mut s = spesa_da_campi(a)?;
     if !modificabile(ar, &s.trasferta)? {
@@ -436,6 +452,12 @@ mod prove {
         // nuova spesa: oggi, valuta del paese, data da controllare
         let n = coppie(&esegui(&a, "nuova_spesa", &[("trasferta".into(), t.uuid.clone())]).unwrap().unwrap());
         assert_eq!(campo(&n, "valuta"), "BYN");
+        assert_eq!(campo(&n, "pagamento"), "aziendale");
+        // seconda foto: la ricevuta del POS fa diventare la spesa «carta aziendale»
+        let pos = "NEXI\nACQUISTO\nVISA CONTACTLESS\nPAN ************6529\nSTAN 009130\nTRANSAZIONE AUTORIZZATA\nIMPORTO EUR 32,50";
+        let r = coppie(&esegui(&a, "foto_aggiunta", &[("testo".into(), pos.into()), ("pagamento".into(), "privato".into())]).unwrap().unwrap());
+        assert_eq!(campo(&r, "pagamento"), "aziendale", "{r:?}");
+        assert!(esegui(&a, "foto_aggiunta", &[("testo".into(), "RISTORANTE\nTOTALE 32,50".into()), ("pagamento".into(), "privato".into())]).unwrap().unwrap().is_empty());
         assert!(campo(&n, "marche").contains("data"));
 
         // testo letto dalla foto
