@@ -54,7 +54,7 @@ sealed interface Schermo {
     class Foto(val editor: EditorSpesa, val indice: Int) : Schermo
     data class Percorsi(val trasferta: String, val modificabile: Boolean) : Schermo
     class Percorso(val editor: EditorPercorso) : Schermo
-    class Mappa(val editor: EditorPercorso, val campo: String) : Schermo
+    class Mappa(val editor: EditorPercorso, val campo: String, val iniziale: Indirizzo? = null) : Schermo
 }
 
 /** Foto di una spesa: già allegata (con UUID) o appena fatta. */

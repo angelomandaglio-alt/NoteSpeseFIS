@@ -12,8 +12,8 @@ android {
         applicationId = "it.fis.notespese"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.5.0"
+        versionCode = 11
+        versionName = "0.5.1"
     }
 
     // chiave fissa per le prove: ogni nuova versione si installa sopra la vecchia

@@ -19,8 +19,23 @@ import java.util.Locale
 data class Punto(val lat: Double, val lon: Double)
 
 /** Indirizzo trovato sulla mappa: nome (via, luogo), dove (città, paese), punto. */
-data class Indirizzo(val nome: String, val dove: String, val punto: Punto) {
+data class Indirizzo(val nome: String, val dove: String, val punto: Punto, val tipo: String = "") {
     val completo get() = if (dove.isBlank()) nome else "$nome, $dove"
+}
+
+/** Tipo del luogo in italiano (dai tag di OpenStreetMap), vuoto se non serve. */
+private fun tipoLuogo(chiave: String, valore: String): String = when (valore) {
+    "hotel", "guest_house", "motel", "hostel" -> "Hotel"
+    "aerodrome", "terminal" -> "Aeroporto"
+    "station", "halt" -> "Stazione"
+    "restaurant" -> "Ristorante"
+    "cafe", "bar", "pub" -> "Bar"
+    "fuel" -> "Distributore"
+    "parking" -> "Parcheggio"
+    "industrial" -> "Zona industriale"
+    "company", "office" -> "Azienda"
+    "city", "town", "village", "suburb" -> "Località"
+    else -> if (chiave == "highway" || chiave == "place" && valore == "house") "Via" else ""
 }
 
 /**
@@ -53,36 +68,68 @@ object Mappa {
         Math.round(r.getJSONObject(0).getDouble("distance") / 1000.0).toInt()
     }
 
+    /** Ultima posizione nota (senza chiederla di nuovo): serve a proporre prima i luoghi vicini. */
+    @SuppressLint("MissingPermission")
+    private suspend fun vicino(c: Context): Punto? = runCatching {
+        LocationServices.getFusedLocationProviderClient(c).lastLocation.await()?.let { Punto(it.latitude, it.longitude) }
+    }.getOrNull()
+
     /**
-     * Indirizzi che corrispondono al testo scritto (al massimo 5): prima il
-     * servizio di indirizzi del telefono (Google), poi OpenStreetMap (Photon).
+     * Luoghi che corrispondono al testo scritto (al massimo 6), con il **nome**
+     * (hotel, aeroporto, azienda…) e l'indirizzo: prima OpenStreetMap
+     * (Photon, conosce i nomi dei luoghi, prima quelli vicini), poi il
+     * servizio di indirizzi del telefono.
      */
     suspend fun cerca(c: Context, testo: String): List<Indirizzo> = withContext(Dispatchers.IO) {
         val t = testo.trim()
         if (t.length < 3) return@withContext emptyList()
-        val daGoogle = runCatching {
-            @Suppress("DEPRECATION")
-            Geocoder(c, Locale.getDefault()).getFromLocationName(t, 5).orEmpty().mapNotNull { a ->
-                val linea = a.getAddressLine(0) ?: return@mapNotNull null
-                val (nome, dove) = linea.split(",", limit = 2).let { it[0].trim() to it.getOrElse(1) { "" }.trim() }
-                Indirizzo(nome, dove, Punto(a.latitude, a.longitude))
-            }
-        }.getOrDefault(emptyList())
-        if (daGoogle.isNotEmpty()) return@withContext daGoogle
-        runCatching {
+        val qui = vicino(c)
+        val osm = runCatching {
             val q = URLEncoder.encode(t, "UTF-8")
-            val f = JSONObject(scarica("https://photon.komoot.io/api/?limit=5&q=$q")).getJSONArray("features")
+            val bias = qui?.let { String.format(Locale.US, "&lat=%.4f&lon=%.4f", it.lat, it.lon) } ?: ""
+            val f = JSONObject(scarica("https://photon.komoot.io/api/?limit=6&q=$q$bias")).getJSONArray("features")
             (0 until f.length()).map { i ->
                 val o = f.getJSONObject(i)
                 val p = o.getJSONObject("properties")
                 val xy = o.getJSONObject("geometry").getJSONArray("coordinates")
                 val via = listOf(p.optString("street"), p.optString("housenumber")).filter { it.isNotBlank() }.joinToString(" ")
                 val nome = p.optString("name").ifBlank { via }
-                val dove = listOf(if (nome == via) "" else via, p.optString("postcode"), p.optString("city"), p.optString("country"))
+                val luogo = p.optString("city").ifBlank { p.optString("county") }
+                val dove = listOf(if (nome == via) "" else via, listOf(p.optString("postcode"), luogo).filter { it.isNotBlank() }.joinToString(" "), p.optString("country"))
                     .filter { it.isNotBlank() }.joinToString(", ")
-                Indirizzo(nome, dove, Punto(xy.getDouble(1), xy.getDouble(0)))
+                Indirizzo(nome, dove, Punto(xy.getDouble(1), xy.getDouble(0)), tipoLuogo(p.optString("osm_key"), p.optString("osm_value")))
             }.filter { it.nome.isNotBlank() }
         }.getOrDefault(emptyList())
+        val google = runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(c, Locale.getDefault()).getFromLocationName(t, 4).orEmpty().mapNotNull { a ->
+                val linea = a.getAddressLine(0) ?: return@mapNotNull null
+                val (via, resto) = linea.split(",", limit = 2).let { it[0].trim() to it.getOrElse(1) { "" }.trim() }
+                // il nome del luogo, se Google lo dà (non il solo numero civico)
+                val nome = a.featureName?.takeIf { f -> f.isNotBlank() && f != a.subThoroughfare && !linea.startsWith(f) }
+                if (nome != null) Indirizzo(nome, linea, Punto(a.latitude, a.longitude)) else Indirizzo(via, resto, Punto(a.latitude, a.longitude))
+            }
+        }.getOrDefault(emptyList())
+        // senza doppioni (stesso punto a meno di 50 m)
+        val tutti = mutableListOf<Indirizzo>()
+        for (x in osm + google) {
+            if (tutti.none { Math.abs(it.punto.lat - x.punto.lat) < 0.0005 && Math.abs(it.punto.lon - x.punto.lon) < 0.0005 }) tutti.add(x)
+        }
+        tutti.take(6)
+    }
+
+    /** Il luogo in un punto toccato sulla mappa: nome (se c'è) e indirizzo. */
+    suspend fun luogo(c: Context, p: Punto): Indirizzo = withContext(Dispatchers.IO) {
+        runCatching {
+            val o = JSONObject(scarica(String.format(Locale.US, "https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&namedetails=1&accept-language=it&lat=%.6f&lon=%.6f", p.lat, p.lon)))
+            val a = o.optJSONObject("address") ?: JSONObject()
+            val via = listOf(a.optString("road"), a.optString("house_number")).filter { it.isNotBlank() }.joinToString(" ")
+            val citta = listOf("city", "town", "village", "suburb").map { a.optString(it) }.firstOrNull { it.isNotBlank() } ?: ""
+            val nome = o.optString("name").ifBlank { via.ifBlank { citta } }
+            val dove = listOf(if (nome == via) "" else via, listOf(a.optString("postcode"), citta).filter { it.isNotBlank() }.joinToString(" "), a.optString("country"))
+                .filter { it.isNotBlank() && it != nome }.joinToString(", ")
+            Indirizzo(nome, dove, p, tipoLuogo(o.optString("class"), o.optString("type")))
+        }.getOrElse { Indirizzo(indirizzo(c, p), "", p) }
     }
 
     /** Posizione attuale (serve il permesso di posizione). */

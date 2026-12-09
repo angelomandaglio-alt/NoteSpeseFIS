@@ -144,7 +144,7 @@ fun SchermataPercorso(e: EditorPercorso, vai: (Schermo) -> Unit, indietro: () ->
         scope.launch {
             runCatching {
                 val p = Mappa.qui(contesto)
-                e.scegli("partenza", Mappa.indirizzo(contesto, p), p)
+                e.scegli("partenza", Mappa.luogo(contesto, p).completo, p)
             }.onFailure { e.errore = it.message ?: "posizione non disponibile" }
             occupato = ""
         }
@@ -189,14 +189,14 @@ fun SchermataPercorso(e: EditorPercorso, vai: (Schermo) -> Unit, indietro: () ->
                 ) { Text(c["data"].orEmpty(), fontSize = 17.sp, color = Tema.testo, modifier = Modifier.fillMaxWidth()) }
             }
             // partenza e arrivo: indirizzi proposti, «Parto da qui», punto sulla mappa
-            CampoLuogo(e, "partenza", "Partenza", "es. Hotel Moxy, Chester", ro)
+            CampoLuogo(e, "partenza", "Partenza", "es. Hotel Moxy, Chester", ro, vai)
             if (!ro) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = {
                     permesso.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                 }, enabled = occupato.isEmpty()) { Text("Parto da qui", fontSize = 15.sp) }
                 OutlinedButton(onClick = { vai(Schermo.Mappa(e, "partenza")) }) { Text("Punto sulla mappa", fontSize = 15.sp) }
             }
-            CampoLuogo(e, "arrivo", "Arrivo", "es. Shottonmill, cantiere", ro)
+            CampoLuogo(e, "arrivo", "Arrivo", "es. Shottonmill, cantiere", ro, vai)
             if (!ro) OutlinedButton(onClick = { vai(Schermo.Mappa(e, "arrivo")) }) { Text("Punto sulla mappa", fontSize = 15.sp) }
             // km con «Calcola km»
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -268,7 +268,7 @@ fun SchermataPercorso(e: EditorPercorso, vai: (Schermo) -> Unit, indietro: () ->
 
 /** Partenza o arrivo: mentre scrivi, propone gli indirizzi trovati sulla mappa. */
 @Composable
-private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esempio: String, ro: Boolean) {
+private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esempio: String, ro: Boolean, vai: (Schermo) -> Unit) {
     val contesto = LocalContext.current
     val testo = e.campi[campo].orEmpty()
     val trovato = e.punto(campo) != null
@@ -295,9 +295,14 @@ private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esem
                     modifier = Modifier.fillMaxWidth().background(Color(0xFFF4F6F8)).padding(horizontal = 12.dp, vertical = 6.dp))
                 proposte.forEach { p ->
                     HorizontalDivider(color = Color(0xFFE3E7EC))
-                    Column(Modifier.fillMaxWidth().clickable { e.scegli(campo, p.completo, p.punto); proposte = emptyList() }.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Text(p.nome, fontSize = 16.sp)
-                        if (p.dove.isNotBlank()) Text(p.dove, fontSize = 13.sp, color = Tema.grigio)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).clickable { e.scegli(campo, p.completo, p.punto); proposte = emptyList() }.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)) {
+                            Text(p.nome, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            val sotto = listOf(p.tipo, p.dove).filter { it.isNotBlank() }.joinToString(" · ")
+                            if (sotto.isNotBlank()) Text(sotto, fontSize = 13.sp, color = Tema.grigio)
+                        }
+                        // vedere il luogo sulla mappa prima di sceglierlo
+                        TextButton(onClick = { proposte = emptyList(); vai(Schermo.Mappa(e, campo, p)) }) { Text("Mappa", fontSize = 14.sp) }
                     }
                 }
             }
