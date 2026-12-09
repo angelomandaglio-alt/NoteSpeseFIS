@@ -3,8 +3,10 @@ package it.fis.notespese
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -50,6 +52,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Cose da fare una volta per apertura dell'app. */
+object Avvio { var sincronizzato = false }
+
 /** Una trasferta come arriva dalla libreria comune. */
 data class Trasferta(
     val uuid: String, val commessa: String, val luogo: String, val paese: String,
@@ -71,11 +76,28 @@ fun euro(cent: Long): String {
 fun App() {
     var stato by remember { mutableStateOf(Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())) }
     if (stato["attivato"] == "1") {
-        Trasferte(nome = stato["nome"] ?: "")
+        Navigazione(nome = stato["nome"] ?: "")
     } else {
         Attivazione(serverIniziale = stato["server"] ?: "") {
             stato = Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())
         }
+    }
+}
+
+/** Pila delle pagine: si vede l'ultima, «indietro» la toglie. */
+@Composable
+fun Navigazione(nome: String) {
+    val pila = remember { mutableStateListOf<Schermo>(Schermo.Trasferte) }
+    val opzioni = remember { Opzioni.carica() }
+    fun vai(s: Schermo) { pila.add(s) }
+    fun indietro() { if (pila.size > 1) pila.removeAt(pila.size - 1) }
+    BackHandler(enabled = pila.size > 1) { indietro() }
+    when (val s = pila.last()) {
+        Schermo.Trasferte -> Trasferte(nome) { vai(Schermo.Trasferta(it)) }
+        is Schermo.Trasferta -> SchermataTrasferta(s.uuid, ::vai, ::indietro)
+        is Schermo.Elenco -> SchermataElenco(s.trasferta, ::vai, ::indietro)
+        is Schermo.Spesa -> SchermataSpesa(s.editor, opzioni, ::vai, ::indietro)
+        is Schermo.Foto -> SchermataFoto(s.editor, s.indice, ::indietro)
     }
 }
 
@@ -149,7 +171,7 @@ fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
 }
 
 @Composable
-fun Trasferte(nome: String) {
+fun Trasferte(nome: String, apri: (String) -> Unit) {
     var elenco by remember { mutableStateOf(listOf<Trasferta>()) }
     var esito by remember { mutableStateOf("") }
     var occupato by remember { mutableStateOf(false) }
@@ -164,14 +186,18 @@ fun Trasferte(nome: String) {
             ricarica()
         }
     }
-    LaunchedEffect(Unit) { ricarica(); sincronizza() }
+    LaunchedEffect(Unit) {
+        ricarica()
+        // una volta sola all'apertura dell'app, non a ogni ritorno sull'elenco
+        if (!Avvio.sincronizzato) { Avvio.sincronizzato = true; sincronizza() }
+    }
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
         Barra("Trasferte", "$nome · FIS Impianti")
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             if (elenco.isEmpty()) item { Text("Nessuna trasferta: si creano sul PC (per ora) e arrivano con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
             items(elenco, key = { it.uuid }) { t ->
                 Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.clickable { apri(t.uuid) }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${t.commessa} - ${t.luogo.ifBlank { t.paese }} (${t.paese})", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                             Text(euro(t.totale), fontSize = 17.sp, fontWeight = FontWeight.Bold)

@@ -21,6 +21,14 @@ impl Archivio {
             .collect())
     }
 
+    /// Una spesa dal suo UUID (`None` se non c'è o è cancellata).
+    pub fn spesa(&self, uuid: &str) -> Result<Option<Spesa>, String> {
+        Ok(self
+            .db
+            .query_row(&format!("SELECT {} FROM spese WHERE uuid=?1 AND cancellato=0", Self::COLONNE_SPESE), params![uuid])?
+            .map(|r| Self::spesa_da_riga(&r)))
+    }
+
     pub(crate) const COLONNE_SPESE: &'static str = "uuid,trasferta,data,ora,esercente,paese,importo_millesimi,valuta,cambio,
                         categoria,pagamento,persone,origine,note";
 

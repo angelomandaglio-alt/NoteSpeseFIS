@@ -10,6 +10,8 @@
 //! in Kotlin. Il ponte JNI è scritto a mano (tre funzioni della JVM), senza
 //! librerie in più.
 
+mod spese;
+
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -118,7 +120,7 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             let e = notespese_core::sincro::sincronizza(&database, &url)?;
             Ok(e.testo())
         }
-        _ => Err(format!("comando sconosciuto: {comando}")),
+        altro => spese::esegui(ar, altro, a).unwrap_or_else(|| Err(format!("comando sconosciuto: {altro}"))),
     }
 }
 
