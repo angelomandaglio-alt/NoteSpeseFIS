@@ -426,6 +426,31 @@ mod prove {
         // di nuovo: niente da fare
         let e = notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
         assert_eq!((e.inviati, e.file_inviati, e.file_ricevuti), (0, 0, 0), "{e:?}");
+        // pulizia dei dati di prova: la commessa di prova (con la nota inviata)
+        // sparisce dal PC, dal server e dal telefono; resta la 23018
+        let mut cp = Commessa { numero: "PROVA-77".into(), ..Default::default() };
+        pc.salva_commessa(&mut cp).unwrap();
+        let mut tp = Trasferta::nuova(&cp.uuid, "", notespese_core::data::Data::new(2026, 12, 1).unwrap(), "IT");
+        pc.salva_trasferta(&mut tp).unwrap();
+        let mut spp = Spesa::nuova(&tp.uuid, notespese_core::data::Data::new(2026, 12, 2).unwrap());
+        spp.esercente = "Bar di prova".into();
+        spp.importo = 3000;
+        pc.salva_spesa(&mut spp).unwrap();
+        let nota = notespese_core::invio::nota_della_trasferta(&pc, &tp.uuid).unwrap();
+        notespese_core::invio::invia_nota(&url, &nota).unwrap();
+        pc.segna_inviata(&tp.uuid).unwrap();
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
+        assert!(get(porta, "/archivio", "amministratore").1.contains("PROVA-77"));
+        assert_eq!(tel.tutte_le_trasferte(true).unwrap().len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        let via = pc.pulisci_tranne("23018").unwrap();
+        assert_eq!((via.commesse.clone(), via.trasferte, via.spese), (vec!["PROVA-77".to_string()], 1, 1));
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert!(!get(porta, "/archivio", "amministratore").1.contains("PROVA-77"), "la nota di prova resta sul server");
+        notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
+        let rimaste: Vec<String> = tel.tutte_le_trasferte(true).unwrap().into_iter().map(|(_, n)| n).collect();
+        assert_eq!(rimaste, vec!["23018".to_string()]);
         // un dispositivo bloccato non sincronizza
         post(porta, "/dispositivi/blocca", "amministratore", &format!("id={}&blocca=1", tel.dispositivo));
         assert!(notespese_core::sincro::sincronizza(&percorso_tel, &url).is_err());

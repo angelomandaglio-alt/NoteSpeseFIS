@@ -404,6 +404,12 @@ impl ArchivioServer {
                     "INSERT OR REPLACE INTO record(utente,tabella,uuid,modificato,dispositivo,dati,versione) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                     params![utente, &r.tabella, &r.uuid, &r.modificato, dispositivo, riga, versione],
                 )?;
+                // trasferta cancellata (es. pulizia dei dati di prova): via anche la sua nota
+                let cancellata = r.campi.iter().any(|(k, v)| k == "cancellato" && matches!(v, Value::Int(1)));
+                if r.tabella == "trasferte" && cancellata {
+                    d.exec("DELETE FROM note WHERE trasferta=?1 AND utente=?2", params![&r.uuid, utente])?;
+                    d.exec("DELETE FROM storia WHERE trasferta=?1", params![&r.uuid])?;
+                }
                 n += 1;
             }
             d.exec("UPDATE dispositivi SET ultima_sync=?2 WHERE uuid=?1", params![dispositivo, &adesso_utc()])?;

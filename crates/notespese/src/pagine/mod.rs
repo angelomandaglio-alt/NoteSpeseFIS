@@ -26,6 +26,7 @@ mod conferma;
 mod elenchi;
 mod carte_aziendali;
 mod festivi;
+mod pulizia;
 mod foglio_ore;
 mod giustificativi;
 mod paesi_valute;

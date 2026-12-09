@@ -15,6 +15,7 @@ use notespese_core::modelli::{Elenco, Voce};
 use super::auto::PaginaAuto;
 use super::carte_aziendali::PaginaCarteAziendali;
 use super::festivi::PaginaFestivi;
+use super::pulizia::PaginaPulizia;
 use super::paesi_valute::PaginaCodici;
 use super::{finestra_conferma, Conferma};
 use crate::ui::tendina::TipoCodice;
@@ -42,6 +43,9 @@ pub struct PaginaElenchi {
     /// «Carte aziendali» (ultime 4 cifre) scelte nell'elenco di sinistra.
     carte_scelte: bool,
     carte: PaginaCarteAziendali,
+    /// «Pulizia dei dati di prova» scelta nell'elenco di sinistra.
+    pulizia_scelta: bool,
+    pulizia: PaginaPulizia,
     /// Nome dell'utente di questo PC in modifica (`None`: non caricato).
     nome_utente: Option<String>,
     /// Indirizzo del server in modifica (`None`: non caricato).
@@ -66,6 +70,8 @@ impl Default for PaginaElenchi {
             festivi: PaginaFestivi::default(),
             carte_scelte: false,
             carte: PaginaCarteAziendali::default(),
+            pulizia_scelta: false,
+            pulizia: PaginaPulizia::default(),
             nome_utente: None,
             server_url: None,
             attivazione: super::Attivazione::default(),
@@ -188,7 +194,7 @@ impl PaginaElenchi {
             // le persone non si gestiscono qui: c'è solo l'utente di questo PC
             for e in Elenco::TUTTI.into_iter().filter(|e| *e != Elenco::Persone) {
                 if ui
-                    .selectable_label(self.codici_scelti.is_none() && !self.auto_scelta && !self.festivi_scelti && !self.carte_scelte && self.elenco == e, e.nome())
+                    .selectable_label(self.codici_scelti.is_none() && !self.auto_scelta && !self.festivi_scelti && !self.carte_scelte && !self.pulizia_scelta && self.elenco == e, e.nome())
                     .clicked()
                 {
                     self.elenco = e;
@@ -196,6 +202,7 @@ impl PaginaElenchi {
                     self.auto_scelta = false;
                     self.festivi_scelti = false;
                     self.carte_scelte = false;
+                    self.pulizia_scelta = false;
                 }
             }
             for (tipo, nome) in [(TipoCodice::Paese, "Paesi (valuta, fuso, alfabeto)"), (TipoCodice::Valuta, "Valute")] {
@@ -204,6 +211,7 @@ impl PaginaElenchi {
                     self.auto_scelta = false;
                     self.festivi_scelti = false;
                     self.carte_scelte = false;
+                    self.pulizia_scelta = false;
                 }
             }
             ui.add_space(6.0);
@@ -212,9 +220,11 @@ impl PaginaElenchi {
                 self.codici_scelti = None;
                 self.festivi_scelti = false;
                 self.carte_scelte = false;
+                self.pulizia_scelta = false;
             }
             if ui.selectable_label(self.carte_scelte, "Carte aziendali").clicked() {
                 self.carte_scelte = true;
+                self.pulizia_scelta = false;
                 self.festivi_scelti = false;
                 self.auto_scelta = false;
                 self.codici_scelti = None;
@@ -222,6 +232,15 @@ impl PaginaElenchi {
             if ui.selectable_label(self.festivi_scelti, "Festivi aziendali (patrono)").clicked() {
                 self.festivi_scelti = true;
                 self.carte_scelte = false;
+                self.pulizia_scelta = false;
+                self.auto_scelta = false;
+                self.codici_scelti = None;
+            }
+            ui.add_space(10.0);
+            if ui.selectable_label(self.pulizia_scelta, "Pulizia dei dati di prova").clicked() {
+                self.pulizia_scelta = true;
+                self.carte_scelte = false;
+                self.festivi_scelti = false;
                 self.auto_scelta = false;
                 self.codici_scelti = None;
             }
@@ -256,6 +275,10 @@ impl PaginaElenchi {
             }
             if self.carte_scelte {
                 self.carte.mostra(ui, a, icone, stato);
+                return;
+            }
+            if self.pulizia_scelta {
+                self.pulizia.mostra(ui, a, icone, stato);
                 return;
             }
             if let Some(tipo) = self.codici_scelti {
@@ -351,6 +374,7 @@ impl PaginaElenchi {
         self.auto.finestre(ctx, a, stato);
         self.festivi.finestre(ctx, a, stato);
         self.carte.finestre(ctx, a, stato);
+        self.pulizia.finestre(ctx, a, stato);
         if let Some(c) = &self.conferma {
             match finestra_conferma(ctx, c) {
                 Some(true) => {
