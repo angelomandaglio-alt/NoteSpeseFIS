@@ -41,6 +41,39 @@ object PdfNota {
         Nucleo.esegui("pdf_nota", "trasferta" to trasferta, "cartella" to dir.absolutePath).map { File(Nucleo.campi(it)["file"].orEmpty()) }
     }
 
+    /** Mail con il PDF allegato e i destinatari già scritti (solo app di posta). */
+    fun email(c: Context, pdf: File, a: List<String>, testo: String) {
+        val uri = FileProvider.getUriForFile(c, "${c.packageName}.foto", pdf)
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_EMAIL, a.toTypedArray())
+            putExtra(Intent.EXTRA_SUBJECT, "Nota spese " + pdf.nameWithoutExtension)
+            putExtra(Intent.EXTRA_TEXT, testo.ifBlank { "In allegato la nota spese." })
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            selector = Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:"))
+        }
+        c.startActivity(Intent.createChooser(i, "Manda la mail con…"))
+    }
+
+    /** WhatsApp aperto sulla chat del contatto con il PDF allegato (l'invio lo confermi in WhatsApp). */
+    fun whatsapp(c: Context, pdf: File, numero: String, testo: String) {
+        val uri = FileProvider.getUriForFile(c, "${c.packageName}.foto", pdf)
+        val cifre = numero.filter { it.isDigit() }
+        fun intento(pacchetto: String) = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            setPackage(pacchetto)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (testo.isNotBlank()) putExtra(Intent.EXTRA_TEXT, testo)
+            putExtra("jid", "$cifre@s.whatsapp.net")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        for (p in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+            try { c.startActivity(intento(p)); return } catch (e: android.content.ActivityNotFoundException) { }
+        }
+        condividi(c, pdf, testo)
+    }
+
     /** Apre la scelta dell'app (email, WhatsApp…) con il PDF allegato. */
     fun condividi(c: Context, pdf: File, testo: String) {
         val uri = FileProvider.getUriForFile(c, "${c.packageName}.foto", pdf)
@@ -195,9 +228,9 @@ fun SchermataAnteprima(trasferta: String, titolo: String, file: String, vai: (Sc
     }
 }
 
-/** Come mandare la nota: all'ufficio con il programma, oppure il PDF per email / WhatsApp. */
+/** Come mandare la nota: all'ufficio con il programma, oppure il PDF per email o WhatsApp. */
 @Composable
-fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, indietro: () -> Unit) {
+fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, impostazioni: () -> Unit, indietro: () -> Unit) {
     val contesto = LocalContext.current
     val scope = rememberCoroutineScope()
     var n by remember { mutableStateOf(emptyMap<String, String>()) }
@@ -206,7 +239,15 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, indietr
     var occupato by remember { mutableStateOf("") }
     var errore by remember { mutableStateOf("") }
     var conferma by remember { mutableStateOf(false) }
-    LaunchedEffect(trasferta) { n = leggiNota(trasferta).first; if (n["inviabile"] != "1") modo = "pdf" }
+    var indirizzi by remember { mutableStateOf(emptyList<String>()) }
+    var contatti by remember { mutableStateOf(emptyList<Pair<String, String>>()) }
+    var tolti by remember { mutableStateOf(emptySet<String>()) }
+    var contatto by remember { mutableIntStateOf(0) }
+    LaunchedEffect(trasferta) {
+        n = leggiNota(trasferta).first
+        if (n["inviabile"] != "1") modo = "email"
+        val (e, w) = destinatariSalvati(); indirizzi = e; contatti = w
+    }
     val ufficioPossibile = n["inviabile"] == "1"
 
     fun inviaUfficio() {
@@ -220,7 +261,12 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, indietr
     fun mandaPdf() {
         occupato = "Preparo il PDF…"; errore = ""
         scope.launch {
-            PdfNota.crea(contesto, trasferta).onSuccess { PdfNota.condividi(contesto, it, messaggio) }.onFailure { errore = it.message ?: "PDF non creato" }
+            PdfNota.crea(contesto, trasferta).onSuccess { pdf ->
+                when (modo) {
+                    "email" -> PdfNota.email(contesto, pdf, indirizzi.filter { it !in tolti }, messaggio)
+                    else -> contatti.getOrNull(contatto)?.let { PdfNota.whatsapp(contesto, pdf, it.second, messaggio) } ?: PdfNota.condividi(contesto, pdf, messaggio)
+                }
+            }.onFailure { errore = it.message ?: "PDF non creato" }
             occupato = ""
         }
     }
@@ -264,10 +310,30 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, indietr
             }
             Text("Come la invio", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tema.grigio)
             Scelta("ufficio", "All'ufficio, con il programma",
-                if (ufficioPossibile) "Va al responsabile per l'approvazione, poi all'amministrazione. Server: ${n["server"].orEmpty()}" else n["perche"].orEmpty(), ufficioPossibile)
-            Scelta("pdf", "Per email o WhatsApp, come PDF",
-                "Si apre la scelta dell'app con il PDF allegato. È una copia: non chiude la nota spese.")
-            if (modo == "pdf") OutlinedTextField(messaggio, { messaggio = it }, label = { Text("Messaggio (facoltativo)") },
+                if (ufficioPossibile) "Va al responsabile per l'approvazione, poi all'amministrazione." else n["perche"].orEmpty(), ufficioPossibile)
+            Scelta("email", "Per email, come PDF", "Il PDF con i giustificativi, allegato a una mail. È una copia: non chiude la nota.")
+            Scelta("whatsapp", "Con WhatsApp, come PDF", "Si apre la chat con il PDF allegato; premi Invia in WhatsApp.")
+            if (modo == "email") {
+                if (indirizzi.isEmpty()) Text("Nessun indirizzo salvato: lo scrivi nella mail, o lo aggiungi nelle impostazioni.", fontSize = 14.sp, color = Tema.grigio)
+                indirizzi.forEach { a ->
+                    Row(Modifier.fillMaxWidth().clickable { tolti = if (a in tolti) tolti - a else tolti + a }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = a !in tolti, onCheckedChange = { tolti = if (it) tolti - a else tolti + a })
+                        Text(a, fontSize = 16.sp)
+                    }
+                }
+                TextButton(onClick = impostazioni) { Text("Indirizzi nelle impostazioni", fontSize = 14.sp) }
+            }
+            if (modo == "whatsapp") {
+                if (contatti.isEmpty()) Text("Nessun contatto salvato: sceglierai la chat in WhatsApp, o lo aggiungi nelle impostazioni.", fontSize = 14.sp, color = Tema.grigio)
+                contatti.forEachIndexed { k, (nome, numero) ->
+                    Row(Modifier.fillMaxWidth().clickable { contatto = k }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = contatto == k, onClick = { contatto = k })
+                        Column { Text(nome, fontSize = 16.sp); Text(numero, fontSize = 13.sp, color = Tema.grigio) }
+                    }
+                }
+                TextButton(onClick = impostazioni) { Text("Contatti nelle impostazioni", fontSize = 14.sp) }
+            }
+            if (modo != "ufficio") OutlinedTextField(messaggio, { messaggio = it }, label = { Text("Messaggio (facoltativo)") },
                 placeholder = { Text("es. manca la ricevuta del taxi del 02/12") }, modifier = Modifier.fillMaxWidth())
             if (occupato.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 CircularProgressIndicator(Modifier.size(22.dp)); Text(occupato, fontSize = 15.sp)
@@ -277,9 +343,9 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, indietr
         Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp)) {
             Button(
                 onClick = { if (modo == "ufficio") conferma = true else mandaPdf() },
-                enabled = occupato.isEmpty() && (modo == "pdf" || ufficioPossibile),
+                enabled = occupato.isEmpty() && (modo != "ufficio" || ufficioPossibile),
                 modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp),
-            ) { Text(if (modo == "ufficio") "Invia la nota spese" else "Scegli l'app e manda il PDF", fontSize = 17.sp) }
+            ) { Text(when (modo) { "ufficio" -> "Invia la nota spese"; "email" -> "Prepara la mail"; else -> "Apri WhatsApp" }, fontSize = 17.sp) }
         }
     }
 }

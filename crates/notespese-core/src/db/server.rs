@@ -201,6 +201,7 @@ impl Archivio {
     pub fn note_inviate(&self) -> Result<Vec<NotaServer>, String> {
         self.importa_stati_vecchi()?;
         let trasferte = self.tutte_le_trasferte(true)?;
+        let verifiche = self.verifiche()?;
         let mut v: Vec<NotaServer> = self
             .db
             .query(&format!("SELECT {} FROM note_server", Self::COLONNE_NOTE_SERVER), &[])?
@@ -208,6 +209,16 @@ impl Archivio {
             .map(Self::nota_server_da_riga)
             .filter_map(|mut n| {
                 let (t, numero) = trasferte.iter().find(|(t, _)| t.uuid == n.trasferta)?;
+                if let Some(g) = verifiche.get(&n.trasferta) {
+                    n.verificata = *g;
+                }
+                // nota inviata dall'altro dispositivo: gli importi dalle spese sincronizzate
+                if n.rimborso == 0 && n.carta == 0 {
+                    if let Ok((p, c)) = self.totali_spese(&n.trasferta) {
+                        n.rimborso = p;
+                        n.carta = c;
+                    }
+                }
                 n.commessa = numero.clone();
                 n.paese = t.paese.clone();
                 n.partenza = t.partenza;
@@ -221,11 +232,25 @@ impl Archivio {
 
     /// Segna (o toglie) la verifica del rimborso ricevuto.
     pub fn segna_verificata(&self, trasferta: &str, giorno: Option<Data>) -> Result<(), String> {
-        self.db.exec(
-            "UPDATE note_server SET verificata=?2 WHERE trasferta=?1",
-            params![trasferta, &giorno.map(|d| d.to_string()).unwrap_or_default()],
-        )?;
-        Ok(())
+        let testo = giorno.map(|d| d.to_string()).unwrap_or_default();
+        self.db.exec("UPDATE note_server SET verificata=?2 WHERE trasferta=?1", params![trasferta, &testo])?;
+        // anche nella tabella sincronizzata: il segno arriva all'altro dispositivo
+        let mut uuid = self
+            .db
+            .query_row("SELECT uuid FROM verifiche_rimborso WHERE trasferta=?1", params![trasferta])?
+            .map(|r| s(&r, 0))
+            .unwrap_or_default();
+        self.scrivi("verifiche_rimborso", &mut uuid, &[("trasferta", trasferta.into()), ("giorno", testo.as_str().into())])
+    }
+
+    /// Rimborsi ricevuti segnati (da questo o dall'altro dispositivo): trasferta → giorno.
+    fn verifiche(&self) -> Result<std::collections::HashMap<String, Option<Data>>, String> {
+        Ok(self
+            .db
+            .query("SELECT trasferta,giorno FROM verifiche_rimborso WHERE cancellato=0", &[])?
+            .iter()
+            .map(|r| (s(r, 0), Data::parse(&s(r, 1))))
+            .collect())
     }
 }
 

@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -93,7 +94,7 @@ fun Navigazione(nome: String) {
     fun indietro() { if (pila.size > 1) pila.removeAt(pila.size - 1) }
     BackHandler(enabled = pila.size > 1) { indietro() }
     when (val s = pila.last()) {
-        Schermo.Trasferte -> Trasferte(nome) { vai(Schermo.Trasferta(it)) }
+        Schermo.Trasferte -> Trasferte(nome, menu = { vai(it) }) { vai(Schermo.Trasferta(it)) }
         is Schermo.Trasferta -> SchermataTrasferta(s.uuid, ::vai, ::indietro)
         is Schermo.Elenco -> SchermataElenco(s.trasferta, ::vai, ::indietro)
         is Schermo.Spesa -> SchermataSpesa(s.editor, opzioni, ::vai, ::indietro)
@@ -108,7 +109,9 @@ fun Navigazione(nome: String) {
             while (pila.size > 1 && pila.last() !is Schermo.Trasferta) pila.removeAt(pila.size - 1)
             val t = pila.last()
             if (t is Schermo.Trasferta) { pila.removeAt(pila.size - 1); pila.add(Schermo.Trasferta(t.uuid)) }
-        }, indietro = ::indietro)
+        }, impostazioni = { vai(Schermo.Impostazioni) }, indietro = ::indietro)
+        Schermo.Rimborsi -> SchermataRimborsi(::indietro)
+        Schermo.Impostazioni -> SchermataImpostazioni(::indietro)
     }
 }
 
@@ -182,7 +185,7 @@ fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
 }
 
 @Composable
-fun Trasferte(nome: String, apri: (String) -> Unit) {
+fun Trasferte(nome: String, menu: (Schermo) -> Unit, apri: (String) -> Unit) {
     var elenco by remember { mutableStateOf(listOf<Trasferta>()) }
     var esito by remember { mutableStateOf("") }
     var occupato by remember { mutableStateOf(false) }
@@ -203,7 +206,17 @@ fun Trasferte(nome: String, apri: (String) -> Unit) {
         if (!Avvio.sincronizzato) { Avvio.sincronizzato = true; sincronizza() }
     }
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
-        Barra("Trasferte", "$nome · FIS Impianti")
+        Box {
+            Barra("Trasferte", "$nome · FIS Impianti")
+            var aperto by remember { mutableStateOf(false) }
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
+                IconButton(onClick = { aperto = true }) { Icon(androidx.compose.material.icons.Icons.Filled.Menu, "Menu", tint = Color.White) }
+                DropdownMenu(expanded = aperto, onDismissRequest = { aperto = false }) {
+                    DropdownMenuItem(text = { Text("Rimborsi", fontSize = 18.sp) }, onClick = { aperto = false; menu(Schermo.Rimborsi) })
+                    DropdownMenuItem(text = { Text("Impostazioni", fontSize = 18.sp) }, onClick = { aperto = false; menu(Schermo.Impostazioni) })
+                }
+            }
+        }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             if (elenco.isEmpty()) item { Text("Nessuna trasferta: si creano sul PC (per ora) e arrivano con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
             items(elenco, key = { it.uuid }) { t ->

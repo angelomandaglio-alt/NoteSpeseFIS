@@ -58,6 +58,8 @@ sealed interface Schermo {
     data class Nota(val trasferta: String, val titolo: String) : Schermo
     data class Anteprima(val trasferta: String, val titolo: String, val file: String) : Schermo
     data class Invio(val trasferta: String, val titolo: String) : Schermo
+    data object Rimborsi : Schermo
+    data object Impostazioni : Schermo
 }
 
 /** Foto di una spesa: già allegata (con UUID) o appena fatta. */

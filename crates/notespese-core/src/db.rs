@@ -64,7 +64,7 @@ mod utente;
 mod voci;
 
 /// Versione dello schema (PRAGMA user_version).
-pub(crate) const VERSIONE_SCHEMA: i64 = 10;
+pub(crate) const VERSIONE_SCHEMA: i64 = 11;
 
 /// Colonne comuni a tutte le tabelle di dati.
 pub(crate) const META: &str = "creato TEXT NOT NULL DEFAULT '',

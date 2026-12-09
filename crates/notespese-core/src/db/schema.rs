@@ -242,6 +242,13 @@ impl Archivio {
                 storia TEXT NOT NULL DEFAULT '',
                 verificata TEXT NOT NULL DEFAULT '');
 
+            -- versione 11: rimborso ricevuto (sincronizzato tra PC e telefono)
+            CREATE TABLE IF NOT EXISTS verifiche_rimborso (
+                uuid TEXT PRIMARY KEY,
+                trasferta TEXT NOT NULL DEFAULT '',
+                giorno TEXT NOT NULL DEFAULT '',
+                {META});
+
             CREATE INDEX IF NOT EXISTS i_trasferte_commessa ON trasferte(commessa);
             CREATE INDEX IF NOT EXISTS i_spese_trasferta ON spese(trasferta);
             CREATE INDEX IF NOT EXISTS i_blocchi_trasferta ON blocchi_orari(trasferta, giorno);
