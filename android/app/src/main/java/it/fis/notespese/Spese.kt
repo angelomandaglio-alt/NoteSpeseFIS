@@ -57,7 +57,10 @@ sealed interface Schermo {
 }
 
 /** Foto di una spesa: già allegata (con UUID) o appena fatta. */
-data class FotoSpesa(val file: String, val uuid: String = "", val nuova: FotoNuova? = null)
+data class FotoSpesa(val file: String, val uuid: String = "", val nuova: FotoNuova? = null, val testoLetto: String = "") {
+    /** Testo letto dalla foto (per controllarlo o mandarlo a chi segue il programma). */
+    val testo get() = nuova?.testo ?: testoLetto
+}
 
 /** La spesa in modifica: i campi come testo, le foto, cosa è da controllare. */
 class EditorSpesa(campi: Map<String, String>, foto: List<FotoSpesa>, val modificabile: Boolean) {
@@ -79,7 +82,7 @@ class EditorSpesa(campi: Map<String, String>, foto: List<FotoSpesa>, val modific
         fun apri(uuid: String): Result<EditorSpesa> = Nucleo.esegui("spesa", "uuid" to uuid).map { t ->
             val righe = t.lines().filter { it.isNotBlank() }
             val campi = Nucleo.campi(righe.first())
-            val foto = righe.drop(1).map { Nucleo.campi(it) }.map { FotoSpesa(it["file"].orEmpty(), it["foto"].orEmpty()) }
+            val foto = righe.drop(1).map { Nucleo.campi(it) }.map { FotoSpesa(it["file"].orEmpty(), it["foto"].orEmpty(), testoLetto = it["testo"].orEmpty()) }
             EditorSpesa(campi, foto, campi["modificabile"] == "1")
         }
     }
@@ -328,7 +331,7 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
                 val r = withContext(Dispatchers.IO) { Nucleo.esegui("allega", "spesa" to uuid, "file" to n.file, "testo" to n.testo, "qr" to n.qr) }
                 r.onSuccess {
                     val i = e.foto.indexOf(f)
-                    if (i >= 0) e.foto[i] = FotoSpesa(f.file, Nucleo.campi(it)["uuid"].orEmpty())
+                    if (i >= 0) e.foto[i] = FotoSpesa(f.file, Nucleo.campi(it)["uuid"].orEmpty(), testoLetto = n.testo)
                     File(n.file).delete()
                 }.onFailure { errori.add(it.message ?: "foto non allegata") }
             }
@@ -502,6 +505,8 @@ fun SchermataFoto(e: EditorSpesa, inizio: Int, indietro: () -> Unit) {
     var spostamento by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var giro by remember { mutableFloatStateOf(0f) }
     var chiedi by remember { mutableStateOf(false) }
+    var mostraTesto by remember { mutableStateOf(false) }
+    val appunti = androidx.compose.ui.platform.LocalClipboardManager.current
     val f = e.foto.getOrNull(i)
     if (f == null) { LaunchedEffect(Unit) { indietro() }; return }
     val bmp by produceState<Bitmap?>(null, f.file) { value = withContext(Dispatchers.IO) { Foto.carica(f.file) } }
@@ -519,6 +524,24 @@ fun SchermataFoto(e: EditorSpesa, inizio: Int, indietro: () -> Unit) {
                 }) { Text("Togli") }
             },
             dismissButton = { TextButton(onClick = { chiedi = false }) { Text("Annulla") } },
+        )
+    }
+
+    if (mostraTesto) {
+        AlertDialog(
+            onDismissRequest = { mostraTesto = false },
+            title = { Text("Testo letto dalla foto") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    androidx.compose.foundation.text.selection.SelectionContainer {
+                        Text(f.testo.ifBlank { "(nessun testo letto)" }, fontSize = 14.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { appunti.setText(androidx.compose.ui.text.AnnotatedString(f.testo)); mostraTesto = false }) { Text("Copia") }
+            },
+            dismissButton = { TextButton(onClick = { mostraTesto = false }) { Text("Chiudi") } },
         )
     }
 
@@ -541,6 +564,7 @@ fun SchermataFoto(e: EditorSpesa, inizio: Int, indietro: () -> Unit) {
                 OutlinedButton(onClick = { i = (i + 1) % e.foto.size; scala = 1f; spostamento = androidx.compose.ui.geometry.Offset.Zero }) { Text("Dopo", color = Color.White) }
             }
             OutlinedButton(onClick = { giro = (giro + 90f) % 360f }) { Text("Ruota", color = Color.White) }
+            OutlinedButton(onClick = { mostraTesto = true }) { Text("Testo", color = Color.White) }
             Spacer(Modifier.weight(1f))
             if (e.modificabile) OutlinedButton(onClick = { chiedi = true }) { Text("Togli", color = Color(0xFFFFC38A)) }
         }

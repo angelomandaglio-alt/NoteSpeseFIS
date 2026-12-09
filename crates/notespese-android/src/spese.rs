@@ -253,6 +253,7 @@ fn spesa(ar: &Archivio, uuid: &str) -> Result<String, String> {
             ("file", file.to_string_lossy().to_string()),
             ("c_e", if file.exists() { "1" } else { "0" }.into()),
             ("rotazione", g.rotazione.to_string()),
+            ("testo", g.testo.clone()),
         ]));
     }
     Ok(righe.join("\n"))
