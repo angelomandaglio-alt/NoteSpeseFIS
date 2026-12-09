@@ -69,6 +69,18 @@ object Foto {
     fun cirillico(paese: String) = paese.uppercase() in CIRILLICO
 
     /**
+     * Il lettore di Google legge il cirillico come lettere latine mescolate
+     * («MuHCK», «MTOrO», «HanuyHbiMM»): tante parole con una maiuscola dopo
+     * una minuscola vogliono dire che lo scontrino è in cirillico.
+     */
+    fun sembraCirillico(testo: String): Boolean {
+        val strane = testo.split(Regex("[^\\p{L}0-9]+")).count { w ->
+            w.length >= 3 && w.any { it.isLetter() } && w.zipWithNext().any { (a, b) -> a.isLowerCase() && b.isUpperCase() }
+        }
+        return strane >= 5 || Regex("[\\u0400-\\u04FF]").containsMatchIn(testo)
+    }
+
+    /**
      * Testo dello scontrino, letto sul telefono (vuoto se non riesce). Nei
      * paesi col cirillico prima Tesseract (russo e inglese, come sul PC), poi
      * il lettore di Google, che legge bene cifre e lettere latine.
@@ -80,7 +92,7 @@ object Foto {
         } catch (e: Exception) {
             ""
         }
-        if (!cirillico(paese)) return google
+        if (!cirillico(paese) && !sembraCirillico(google)) return google
         val tess = Tesseract.leggi(c, foto)
         return listOf(tess, google).filter { it.isNotBlank() }.joinToString("\n")
     }

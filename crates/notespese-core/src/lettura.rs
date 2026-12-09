@@ -75,6 +75,11 @@ const TOTALE: &[(&str, u8)] = &[
     ("TOTAL TTC", 3),
     ("К ОПЛАТЕ", 3),
     ("ИТОГО", 3),
+    // cirillico letto come lettere latine (lettore del telefono): «MTOrO K OnNATE»
+    ("K ONNATE", 3),
+    ("K OHNATE", 3),
+    ("MTORO", 2),
+    ("NTORO", 2),
     ("المبلغ الإجمالي", 3),
     ("الإجمالي", 3),
     ("الاجمالي", 3),
@@ -117,6 +122,11 @@ const NON_TOTALE: &[&str] = &[
     "RESTO",
     "CHANGE",
     "СДАЧА",
+    // НДС e СДАЧА letti come lettere latine
+    "HAC:",
+    "HAC ",
+    "CNAYA",
+    "CDAYA",
     "SCONTO",
     "DISCOUNT",
     "ضريبة",
@@ -833,6 +843,8 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
         // l'importo più alto dello scontrino, tolti IVA, resto e contanti dati
         const PAGAMENTO: &[&str] = &[
             "НАЛИЧН",
+            "HANUYH",
+            "HAЛИЧH",
             "CASH",
             "CONTANT",
             "TENDERED",
@@ -841,7 +853,7 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
             "BARGELD",
             "SUMME BAR",
         ];
-        totale = maiusc
+        let tutti: Vec<Millesimi> = maiusc
             .iter()
             // niente righe con percentuali (aliquote IVA) né l'IVA letta male («НАС», «HAC»)
             .filter(|r| {
@@ -851,7 +863,16 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
                     && !["НАС", "HAC", "НДО"].iter().any(|n| r.contains(n))
             })
             .flat_map(|r| importi(r, interi))
-            .max();
+            .collect();
+        totale = tutti.iter().copied().max();
+        // contanti dati e resto in colonna («74.00 … 75.00 1.00»): il più alto
+        // è quello che hai dato, il totale è quello meno il resto
+        if let Some(m) = totale {
+            let resto = tutti.iter().copied().filter(|&r| r > 0 && r * 2 < m).find(|&r| tutti.contains(&(m - r)));
+            if let Some(r) = resto {
+                totale = Some(m - r);
+            }
+        }
         incerto = totale.is_some();
     }
 
@@ -1047,6 +1068,11 @@ fn paese_dal_testo(tutto: &str) -> Option<(&'static str, &'static str)> {
                 "ГРОДН",
                 "ВИТЕБСК",
                 "МОГИЛ",
+                // letti come lettere latine: УНП, МИНСК
+                "VHN",
+                "YHN",
+                "MUHCK",
+                "MNHCK",
             ],
         ),
         (
@@ -1522,6 +1548,17 @@ mod tests {
         assert_eq!(ultime_cifre_carta("PAN ************6529"), Some("6529".into()));
         assert_eq!(ultime_cifre_carta("4830 **** **** 8782"), Some("8782".into()));
         assert_eq!(ultime_cifre_carta("TOTALE 12,50\nSTAN 932944"), None);
+    }
+
+
+    #[test]
+    fn cirillico_letto_come_latino() {
+        // lettore di Google sul telefono: «МИНСК» → «MuHCK», «ИТОГО К ОПЛАТЕ» → «MTOrO K OnNATE»
+        let t = "06uec TBO C orpann4eHHOM\nQupMa \"Acca\"\nAnteka k8 nATOM KATETOPMM\nr. MuHCK Yn. YEOPEBW4A M.n. 42\nVHn 300248207 PH CKKO 319012747\nNnatexHI AOKyMeT\nleHa Kon-B0 MToro\nMence kanc. 589 Mr k40 ynak.]\n37.002.000 74.00\nBTOM YMCHe HAC 3a 1 egvHILIY:\nnTOro\nMroro HAC:\nHAC 207,\nMTOrO K OnNATE\nHanuyHbiMM:\nCnaya:\n6.17, HAC 20%.\nKaccup: Kapnoswy LA.\n01-12-2026 19:50:29\n74.00\n12.33\n12.33\n74.00\n75.00\n1.00";
+        let d = estrai(&[t], &ctx("GB", "GBP"));
+        assert_eq!(d.paese.as_deref(), Some("BY"), "{d:?}");
+        assert_eq!(d.valuta.as_deref(), Some("BYN"), "{d:?}");
+        assert_eq!(d.importo, Some(74_000), "{d:?}");
     }
 
 }
