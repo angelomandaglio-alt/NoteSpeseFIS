@@ -57,7 +57,7 @@ impl PaginaCarteAziendali {
         ui.add_space(10.0);
         egui::Frame::none()
             .fill(Tema::COMPILAZIONE)
-            .stroke(egui::Stroke::new(1.0, Tema::BORDO_COMPILAZIONE))
+            .stroke(egui::Stroke::new(1.0_f32, Tema::BORDO_COMPILAZIONE))
             .rounding(6.0)
             .inner_margin(10.0)
             .show(ui, |ui| {

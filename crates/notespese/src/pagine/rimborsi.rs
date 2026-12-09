@@ -39,7 +39,7 @@ fn colore(stato: &str) -> egui::Color32 {
 fn riquadro(ui: &mut egui::Ui, titolo: &str, valore: &str, nota: &str, c: egui::Color32) {
     egui::Frame::none()
         .fill(egui::Color32::WHITE)
-        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(205, 214, 226)))
+        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(205, 214, 226)))
         .rounding(8.0)
         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
         .show(ui, |ui| {
