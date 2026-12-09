@@ -99,14 +99,11 @@ impl Editor {
                 if o == OrigineCambio::Indicativo {
                     self.da_controllare.insert("cambio");
                 }
-                // non è del giorno della spesa: si chiede quello giusto (una volta)
-                let altro_giorno = match &o {
-                    OrigineCambio::Riferimento { giorno: g, .. } => *g != giorno,
-                    OrigineCambio::Indicativo => true,
-                    OrigineCambio::UltimoUsato => false,
-                };
+                // non è del giorno della spesa: si chiede quello giusto (una volta);
+                // la regola è nella parte comune (uguale sul telefono)
+                let altro_giorno = notespese_core::cambi::da_chiedere(&self.s.valuta, giorno, Some(&o)).is_some();
                 let chiesta = (self.s.valuta.to_uppercase(), giorno);
-                if altro_giorno && ["BYN", "RUB"].contains(&chiesta.0.as_str()) && self.cambio_chiesto.as_ref() != Some(&chiesta) {
+                if altro_giorno && self.cambio_chiesto.as_ref() != Some(&chiesta) {
                     let (tx, rx) = std::sync::mpsc::channel();
                     let (v, g) = chiesta.clone();
                     std::thread::spawn(move || {

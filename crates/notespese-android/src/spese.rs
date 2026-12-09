@@ -53,6 +53,16 @@ fn modificabile(ar: &Archivio, uuid: &str) -> Result<bool, String> {
     Ok(t.stato == StatoTrasferta::Aperta && !inviata)
 }
 
+/// Indirizzo da cui chiedere il cambio ufficiale del giorno (BYN, RUB),
+/// se quello proposto non è di quel giorno: stessa regola del PC.
+fn da_chiedere(ar: &Archivio, valuta: &str, giorno: Data) -> String {
+    if valuta.eq_ignore_ascii_case("EUR") {
+        return String::new();
+    }
+    let origine = ar.cambio_proposto(valuta, giorno).ok().flatten().map(|(_, o)| o);
+    notespese_core::cambi::da_chiedere(valuta, giorno, origine.as_ref()).unwrap_or_default()
+}
+
 /// Cambio proposto e da dove arriva (per la nota sotto il campo).
 fn cambio(ar: &Archivio, valuta: &str, giorno: Data) -> (String, String, bool) {
     if valuta.eq_ignore_ascii_case("EUR") {
@@ -134,8 +144,24 @@ pub fn esegui(ar: &Archivio, comando: &str, a: &[(String, String)]) -> Option<Re
         "leggi_scontrino" => leggi_scontrino(ar, a),
         "cambio" => {
             let giorno = Data::parse(&campo(a, "data")).unwrap_or_else(oggi);
-            let (c, nota, controlla) = cambio(ar, &campo(a, "valuta"), giorno);
-            Ok(modulo(&[("cambio", c), ("nota", nota), ("controlla", if controlla { "1" } else { "0" }.into())]))
+            let valuta = campo(a, "valuta");
+            let (c, nota, controlla) = cambio(ar, &valuta, giorno);
+            Ok(modulo(&[
+                ("cambio", c),
+                ("nota", nota),
+                ("controlla", if controlla { "1" } else { "0" }.into()),
+                ("scarica", da_chiedere(ar, &valuta, giorno)),
+            ]))
+        }
+        // cambi di oggi da scaricare (una volta al giorno, come il PC all'avvio)
+        "cambi_da_aggiornare" => {
+            let fatto = ar.ultimo_aggiornamento_cambi().ok().flatten().is_some_and(|d| d >= oggi());
+            Ok(if fatto { String::new() } else { notespese_core::cambi::URL_TUTTI.join("\n") })
+        }
+        // risposta scaricata dal telefono: si legge e si salva come sul PC
+        "cambi_ricevuti" => {
+            let c = notespese_core::cambi::leggi_risposta(&campo(a, "url"), &campo(a, "testo"));
+            ar.salva_cambi(&c).map(|n| n.to_string())
         }
         "foto_aggiunta" => Ok(foto_aggiunta(ar, a)),
         "salva_spesa" => salva_spesa(ar, a),
@@ -536,6 +562,19 @@ mod prove {
         let az = coppie(&esegui(&a, "leggi_scontrino", &g3).unwrap().unwrap());
         assert_eq!(campo(&az, "pagamento"), "aziendale", "{az:?}");
         assert!(campo(&az, "marche").contains("pagamento"));
+
+        // cambio: senza cambi scaricati è indicativo e si chiede quello del giorno
+        let giorno = oggi().piu_giorni(-1).formato_it();
+        let c = coppie(&esegui(&a, "cambio", &[("valuta".into(), "BYN".into()), ("data".into(), giorno.clone())]).unwrap().unwrap());
+        assert!(campo(&c, "scarica").contains("nbrb.by"), "{c:?}");
+        let url = campo(&c, "scarica");
+        let risposta = r#"{"Cur_ID":451,"Date":"DATAT00:00:00","Cur_Abbreviation":"EUR","Cur_Scale":1,"Cur_Name":"Евро","Cur_OfficialRate":3.4567}"#
+            .replace("DATA", &oggi().piu_giorni(-1).to_string());
+        esegui(&a, "cambi_ricevuti", &[("url".into(), url), ("testo".into(), risposta)]).unwrap().unwrap();
+        let c = coppie(&esegui(&a, "cambio", &[("valuta".into(), "BYN".into()), ("data".into(), giorno)]).unwrap().unwrap());
+        assert!(campo(&c, "nota").contains("del"), "ora è quello ufficiale del giorno: {c:?}");
+        assert!(campo(&c, "scarica").is_empty());
+        assert!(!esegui(&a, "cambi_da_aggiornare", &[]).unwrap().unwrap().is_empty());
 
         // salvataggio: serve la categoria
         let mut s = l.clone();

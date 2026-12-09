@@ -142,43 +142,75 @@ pub fn scarica(url: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
-/// Cambio ufficiale di un giorno preciso, per le valute che la BCE non ha
-/// (rublo bielorusso e russo: le banche centrali danno anche i giorni passati).
-pub fn scarica_giorno(valuta: &str, giorno: Data) -> Option<Cambio> {
+/// Indirizzi da cui si scaricano i cambi di oggi (BCE e banche centrali).
+pub const URL_TUTTI: [&str; 3] = [
+    "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml",
+    "https://api.nbrb.by/exrates/rates/EUR?parammode=2",
+    "https://www.cbr.ru/scripts/XML_daily.asp",
+];
+
+/// Indirizzo del cambio ufficiale di un giorno preciso, per le valute che la
+/// BCE non ha (rublo bielorusso e russo: le banche centrali danno anche i
+/// giorni passati). `None` per le altre valute.
+pub fn url_giorno(valuta: &str, giorno: Data) -> Option<String> {
     match valuta.to_uppercase().as_str() {
-        "BYN" => scarica(&format!(
+        "BYN" => Some(format!(
             "https://api.nbrb.by/exrates/rates/EUR?parammode=2&ondate={:04}-{:02}-{:02}",
             giorno.anno, giorno.mese, giorno.giorno
-        ))
-        .ok()
-        .and_then(|t| nbrb(&t)),
-        "RUB" => scarica(&format!(
+        )),
+        "RUB" => Some(format!(
             "https://www.cbr.ru/scripts/XML_daily.asp?date_req={:02}/{:02}/{:04}",
             giorno.giorno, giorno.mese, giorno.anno
-        ))
-        .ok()
-        .and_then(|t| cbr(&t)),
+        )),
         _ => None,
     }
+}
+
+/// Cambi contenuti nella risposta di uno degli indirizzi qui sopra (lo stesso
+/// per il PC, che scarica con `curl`, e per il telefono, che scarica da sé).
+pub fn leggi_risposta(url: &str, testo: &str) -> Vec<Cambio> {
+    if url.contains("ecb.europa.eu") {
+        bce(testo)
+    } else if url.contains("nbrb.by") {
+        nbrb(testo).into_iter().collect()
+    } else if url.contains("cbr.ru") {
+        cbr(testo).into_iter().collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Cambio ufficiale di un giorno preciso (BYN e RUB), scaricato.
+pub fn scarica_giorno(valuta: &str, giorno: Data) -> Option<Cambio> {
+    let url = url_giorno(valuta, giorno)?;
+    let t = scarica(&url).ok()?;
+    leggi_risposta(&url, &t).into_iter().next()
 }
 
 /// Scarica i cambi da tutte le fonti (quelle che rispondono).
 pub fn scarica_tutti() -> (Vec<Cambio>, Vec<String>) {
     let mut cambi = Vec::new();
     let mut errori = Vec::new();
-    match scarica("https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml") {
-        Ok(t) => cambi.extend(bce(&t)),
-        Err(e) => errori.push(e),
-    }
-    match scarica("https://api.nbrb.by/exrates/rates/EUR?parammode=2") {
-        Ok(t) => cambi.extend(nbrb(&t)),
-        Err(e) => errori.push(e),
-    }
-    match scarica("https://www.cbr.ru/scripts/XML_daily.asp") {
-        Ok(t) => cambi.extend(cbr(&t)),
-        Err(e) => errori.push(e),
+    for url in URL_TUTTI {
+        match scarica(url) {
+            Ok(t) => cambi.extend(leggi_risposta(url, &t)),
+            Err(e) => errori.push(e),
+        }
     }
     (cambi, errori)
+}
+
+/// Il cambio proposto non è del giorno della spesa (o è indicativo) e la
+/// banca centrale dà anche i giorni passati: indirizzo da cui chiederlo.
+/// Stessa regola per PC e telefono.
+pub fn da_chiedere(valuta: &str, giorno: Data, origine: Option<&crate::db::OrigineCambio>) -> Option<String> {
+    use crate::db::OrigineCambio;
+    let altro_giorno = match origine {
+        Some(OrigineCambio::Riferimento { giorno: g, .. }) => *g != giorno,
+        Some(OrigineCambio::Indicativo) | None => true,
+        Some(OrigineCambio::UltimoUsato) => false,
+    };
+    if altro_giorno { url_giorno(valuta, giorno) } else { None }
 }
 
 #[cfg(test)]

@@ -203,7 +203,12 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, apri: (String) -> Unit) {
     LaunchedEffect(Unit) {
         ricarica()
         // una volta sola all'apertura dell'app, non a ogni ritorno sull'elenco
-        if (!Avvio.sincronizzato) { Avvio.sincronizzato = true; sincronizza() }
+        if (!Avvio.sincronizzato) {
+            Avvio.sincronizzato = true
+            sincronizza()
+            // cambi ufficiali di oggi (BCE, banche centrali), come il PC all'avvio
+            scope.launch { Cambi.aggiornaOggi() }
+        }
     }
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
         Box {

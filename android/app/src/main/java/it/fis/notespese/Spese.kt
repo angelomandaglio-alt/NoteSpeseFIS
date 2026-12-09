@@ -77,10 +77,35 @@ class EditorSpesa(campi: Map<String, String>, foto: List<FotoSpesa>, val modific
     var errore by mutableStateOf(campi["avviso"].orEmpty())
     val nuova get() = campi["uuid"].isNullOrEmpty()
 
+    /** Il cambio l'hai scritto tu: non si cambia più da solo. */
+    var cambioAMano by mutableStateOf(false)
+
     fun metti(k: String, v: String) {
         campi = campi + (k to v)
         marche = marche - k
         errore = ""
+        if (k == "cambio") cambioAMano = true
+    }
+
+    /**
+     * Cambio proposto per valuta e data; se non è quello ufficiale del giorno
+     * (BYN, RUB) lo si chiede alla banca centrale e si propone quello (come sul PC).
+     */
+    suspend fun proponiCambio() {
+        if (cambioAMano) return
+        val v = campi["valuta"].orEmpty()
+        val d = campi["data"].orEmpty()
+        fun applica(r: Map<String, String>) {
+            if (cambioAMano || campi["valuta"] != v || campi["data"] != d) return
+            campi = campi + ("cambio" to r["cambio"].orEmpty()) + ("nota_cambio" to r["nota"].orEmpty())
+            marche = if (r["controlla"] == "1") marche + "cambio" else marche - "cambio"
+        }
+        val r = Nucleo.esegui("cambio", "valuta" to v, "data" to d).map { Nucleo.campi(it) }.getOrNull() ?: return
+        applica(r)
+        val url = r["scarica"].orEmpty()
+        if (url.isNotEmpty() && Cambi.ricevi(url)) {
+            Nucleo.esegui("cambio", "valuta" to v, "data" to d).map { Nucleo.campi(it) }.getOrNull()?.let { applica(it) }
+        }
     }
 
     companion object {
@@ -320,12 +345,10 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
 
     fun cambiaValuta(v: String) {
         e.metti("valuta", v)
-        Nucleo.esegui("cambio", "valuta" to v, "data" to (e.campi["data"] ?: "")).onSuccess {
-            val r = Nucleo.campi(it)
-            e.campi = e.campi + ("cambio" to r["cambio"].orEmpty()) + ("nota_cambio" to r["nota"].orEmpty())
-            if (r["controlla"] == "1") e.marche = e.marche + "cambio"
-        }
+        e.cambioAMano = false
     }
+    // spesa nuova: a ogni cambio di valuta o data si propone il cambio giusto
+    LaunchedEffect(c["valuta"], c["data"]) { if (e.nuova && c["valuta"] != "EUR") e.proponiCambio() }
 
     fun salva() {
         occupato = true
