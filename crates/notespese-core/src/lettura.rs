@@ -708,6 +708,23 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
         })
         .filter(|(_, n)| *n > 0)
         .collect();
+    // segno da solo nella riga del totale, con l'importo a capo («IMPORTO €»,
+    // anche letto «INPORTO»): conta come il segno accanto all'importo
+    const RIGA_TOTALE: &[&str] = &["IMPORTO", "INPORTO", "IMP0RTO", "TOTALE", "TOTAL", "AMOUNT", "BETRAG", "MONTANT", "ИТОГО"];
+    for riga in &maiusc {
+        if riga.chars().any(|c| c.is_ascii_digit()) || !RIGA_TOTALE.iter().any(|k| riga.contains(k)) {
+            continue;
+        }
+        let parole: Vec<&str> = riga.split_whitespace().collect();
+        for (v, segni) in SEGNI.iter() {
+            if parole.iter().any(|w| segni.iter().any(|s| w.trim_matches(|c: char| c == ':' || c == '.') == *s || (s.chars().count() == 1 && w.ends_with(s)))) {
+                match conta.iter_mut().find(|(x, _)| x == v) {
+                    Some(c) => c.1 += 1,
+                    None => conta.push((*v, 1)),
+                }
+            }
+        }
+    }
     // il dollaro da solo: quello del paese se ha un dollaro, altrimenti USD
     let dollari = tutto.matches('$').count().saturating_sub(
         tutto.matches("US$").count() + tutto.matches("R$").count() + tutto.matches("C$").count(),
@@ -938,7 +955,17 @@ pub fn estrai(testi: &[&str], ctx: &Contesto) -> DatiQr {
     });
 
     // ---- esercente ----
-    let esercente = esercente(testi);
+    // ricevute del POS: in cima c'è la banca, l'esercente è dopo «Eser.»
+    let dopo_eser = maiusc.iter().position(|m| {
+        let m = m.trim();
+        m.starts_with("ESER") || m.starts_with("MERCHANT") || m.starts_with("COMMERCANT")
+    }).and_then(|i| {
+        let r = righe[i].trim();
+        // «Esercente: FARMACIA …» sulla stessa riga, altrimenti la riga dopo
+        let stessa = r.split_once(':').map(|(_, d)| d.trim()).filter(|d| d.chars().filter(|c| c.is_alphabetic()).count() >= 4);
+        stessa.map(String::from).or_else(|| righe.get(i + 1).map(|x| x.trim().to_string()))
+    }).filter(|r| r.chars().filter(|c| c.is_alphabetic()).count() >= 4);
+    let esercente = dopo_eser.or_else(|| esercente(testi));
 
     // ---- ricevuta della carta ----
     // solo se non è anche il documento fiscale (in Italia spesso sono insieme)
@@ -1022,6 +1049,20 @@ fn paese_dal_testo(tutto: &str) -> Option<(&'static str, &'static str)> {
             &["المملكة العربية السعودية", "الرياض", "جدة", "الدمام"],
         ),
         ("AE", "AED", &["الإمارات", "DUBAI", "ABU DHABI", "دبي"]),
+        (
+            "IT",
+            "EUR",
+            &[
+                "P.IVA",
+                "PARTITA IVA",
+                "DOCUMENTO COMMERCIALE",
+                "TRANSAZIONE ESEGUIT",
+                "TRANSAZIONE AUTORIZZAT",
+                "OPERAZIONE ESEGUIT",
+                "ESERCENTE",
+                "ESER.",
+            ],
+        ),
         (
             "IN",
             "INR",
@@ -1442,4 +1483,17 @@ mod tests {
         assert_eq!((d.data, d.importo), (Data::new(2026, 12, 4), Some(65_200)));
         assert_eq!(d.categoria.as_deref(), Some("Carburante"));
     }
+
+    #[test]
+    fn ricevuta_pos_italiana_in_trasferta_inglese() {
+        // testo letto dal telefono: «€» da solo sulla riga «INPORTO», importo a capo
+        let t = "Sella\nNVERDE 800295571\nEser.\nFARMACIA DI SEREGNO SAN\nSEREGNO VIA MONTELLO 159\nACQUISTO\nBS VISA\nVISA\nDATA 28/11/26\nTML 02320102\nPAN:\nAUT.681751 OPER. 033374\nVisa contactless\nORA 18:58\nSTAN 932944\nINPORTO €\nCTLS ICC\nVisa Credit\nVerified by device\n13, 40\nTransazione eseguit";
+        let d = estrai(&[t], &ctx("GB", "GBP"));
+        assert_eq!(d.valuta.as_deref(), Some("EUR"));
+        assert_eq!(d.paese.as_deref(), Some("IT"));
+        assert_eq!(d.esercente.as_deref(), Some("FARMACIA DI SEREGNO SAN"));
+        assert_eq!(d.importo, Some(13_400));
+        assert!(d.ricevuta_carta);
+    }
+
 }
