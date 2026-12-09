@@ -52,6 +52,8 @@ sealed interface Schermo {
     data class Elenco(val trasferta: String) : Schermo
     class Spesa(val editor: EditorSpesa) : Schermo
     class Foto(val editor: EditorSpesa, val indice: Int) : Schermo
+    data class Percorsi(val trasferta: String, val modificabile: Boolean) : Schermo
+    class Percorso(val editor: EditorPercorso) : Schermo
 }
 
 /** Foto di una spesa: già allegata (con UUID) o appena fatta. */
@@ -117,12 +119,9 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
     var lettura by remember { mutableStateOf("") }
     var errore by remember { mutableStateOf("") }
     var qr by remember { mutableStateOf("") }
-    var scatto by remember { mutableStateOf<File?>(null) }
     LaunchedEffect(uuid) { t = Nucleo.esegui("trasferta", "uuid" to uuid).map { Nucleo.campi(it) }.getOrDefault(emptyMap()) }
 
-    val fotocamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = scatto
-        if (!ok || f == null) { lettura = ""; return@rememberLauncherForActivityResult }
+    val scatta = rememberScatto(pronta = { f ->
         scope.launch {
             lettura = "Leggo lo scontrino…"
             val r = runCatching {
@@ -137,17 +136,15 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
             lettura = ""
             r.onSuccess { vai(Schermo.Spesa(it)) }.onFailure { errore = it.message ?: "lettura non riuscita" }
         }
-    }
+    }, annullato = { lettura = "" })
 
     fun nuovoScontrino() {
         errore = ""
         scope.launch {
             lettura = "1 · Inquadra il QR dello scontrino (se non c'è, chiudi)"
             qr = Foto.inquadraQr(contesto)
-            lettura = "2 · Fotografa lo scontrino intero, ben dritto"
-            val (f, u) = Foto.nuovoScatto(contesto)
-            scatto = f
-            fotocamera.launch(u)
+            lettura = "2 · Fotografa lo scontrino: i bordi si trovano da soli, correggi gli angoli se serve"
+            scatta()
         }
     }
 
@@ -178,6 +175,14 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
                 }
                 OutlinedButton(
                     onClick = {
+                        Nucleo.esegui("nuovo_percorso", "trasferta" to uuid)
+                            .onSuccess { vai(Schermo.Percorso(EditorPercorso(Nucleo.campi(it)))) }
+                            .onFailure { errore = it.message ?: "" }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
+                ) { Text("Percorso in auto", fontSize = 16.sp) }
+                OutlinedButton(
+                    onClick = {
                         Nucleo.esegui("nuova_spesa", "trasferta" to uuid)
                             .onSuccess { vai(Schermo.Spesa(EditorSpesa(Nucleo.campi(it), emptyList(), true))) }
                             .onFailure { errore = it.message ?: "" }
@@ -190,6 +195,11 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
             Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Elenco(uuid)) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Spese della trasferta (${t["spese"].orEmpty()})", fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
+                }
+                HorizontalDivider(color = Tema.sfondo)
+                Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Percorsi(uuid, t["modificabile"] == "1")) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Percorsi in auto (${t["percorsi"].orEmpty()})", fontSize = 17.sp, modifier = Modifier.weight(1f))
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
                 }
             }
@@ -253,12 +263,9 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
     val scope = rememberCoroutineScope()
     var occupato by remember { mutableStateOf(false) }
     var chiediElimina by remember { mutableStateOf(false) }
-    var scatto by remember { mutableStateOf<File?>(null) }
     val c = e.campi
 
-    val fotocamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = scatto ?: return@rememberLauncherForActivityResult
-        if (!ok) return@rememberLauncherForActivityResult
+    val altraFoto = rememberScatto(pronta = { f ->
         scope.launch {
             occupato = true
             runCatching {
@@ -275,7 +282,7 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
             }.onFailure { e.errore = it.message ?: "foto non riuscita" }
             occupato = false
         }
-    }
+    })
 
     fun cambiaValuta(v: String) {
         e.metti("valuta", v)
@@ -340,7 +347,7 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
                 if (e.modificabile) item {
                     Box(
                         Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, Tema.blu, RoundedCornerShape(10.dp)).background(Color.White)
-                            .clickable(enabled = !occupato) { val (f, u) = Foto.nuovoScatto(contesto); scatto = f; fotocamera.launch(u) },
+                            .clickable(enabled = !occupato) { altraFoto() },
                         contentAlignment = Alignment.Center,
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {

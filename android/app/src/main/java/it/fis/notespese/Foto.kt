@@ -16,6 +16,9 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import java.io.File
 
 /** Una foto fatta adesso, non ancora allegata (si allega con «Salva»). */
@@ -84,5 +87,50 @@ object Foto {
         var campione = 1
         while (maxOf(limiti.outWidth, limiti.outHeight) / (campione * 2) >= max) campione *= 2
         return BitmapFactory.decodeFile(percorso, BitmapFactory.Options().apply { inSampleSize = campione })
+    }
+}
+
+/**
+ * Scatto dello scontrino con lo **scanner di Google**: trova i bordi,
+ * raddrizza la prospettiva, si correggono gli angoli e si ruota. Se lo
+ * scanner non c'è (Google Play non aggiornato), fotocamera normale.
+ * Ritorna la funzione che avvia lo scatto; `pronta` riceve la foto da usare.
+ */
+@androidx.compose.runtime.Composable
+fun rememberScatto(pronta: (File) -> Unit, annullato: () -> Unit = {}): () -> Unit {
+    val c = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var scatto by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<File?>(null) }
+    val fotocamera = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.TakePicture()) { ok ->
+        val f = scatto
+        if (ok && f != null) pronta(f) else annullato()
+    }
+    val scanner = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        val uri = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(r.data)?.pages?.firstOrNull()?.imageUri
+        if (r.resultCode != android.app.Activity.RESULT_OK || uri == null) { annullato(); return@rememberLauncherForActivityResult }
+        scope.launch {
+            val f = withContext(Dispatchers.IO) {
+                val (dest, _) = Foto.nuovoScatto(c)
+                c.contentResolver.openInputStream(uri)!!.use { i -> dest.outputStream().use { o -> i.copyTo(o) } }
+                dest
+            }
+            pronta(f)
+        }
+    }
+    return {
+        val attivita = c as android.app.Activity
+        val opzioni = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+            .setGalleryImportAllowed(true)
+            .setPageLimit(1)
+            .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+            .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_BASE_WITH_FILTER)
+            .build()
+        com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(opzioni).getStartScanIntent(attivita)
+            .addOnSuccessListener { s -> scanner.launch(androidx.activity.result.IntentSenderRequest.Builder(s).build()) }
+            .addOnFailureListener {
+                val (f, u) = Foto.nuovoScatto(c)
+                scatto = f
+                fotocamera.launch(u)
+            }
     }
 }

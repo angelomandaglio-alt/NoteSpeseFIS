@@ -161,6 +161,7 @@ fn trasferta(ar: &Archivio, uuid: &str) -> Result<String, String> {
         ("al", t.ritorno.map(|r| r.formato_it()).unwrap_or_default()),
         ("modificabile", if modificabile(ar, uuid)? { "1" } else { "0" }.into()),
         ("spese", ar.spese(uuid)?.len().to_string()),
+        ("percorsi", ar.percorsi(uuid)?.len().to_string()),
         ("totale", euro(privato + carta)),
         ("rimborso", euro(privato)),
         ("stato", stato.as_ref().map(|s| s.stato.clone()).unwrap_or_default()),
