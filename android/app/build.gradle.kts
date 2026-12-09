@@ -9,11 +9,13 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        // le stesse architetture della libreria comune in Rust
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         applicationId = "it.fis.notespese"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.7.1"
+        versionCode = 16
+        versionName = "0.8.0"
     }
 
     // chiave fissa per le prove: ogni nuova versione si installa sopra la vecchia
@@ -55,5 +57,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     // mappa per scegliere partenza e arrivo (OpenStreetMap, senza chiavi)
     implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // lettura degli scontrini in cirillico (Tesseract, come sul PC; lingue russo e inglese nell'app)
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
     implementation("androidx.compose.material:material-icons-core")
 }

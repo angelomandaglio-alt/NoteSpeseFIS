@@ -38,6 +38,13 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      - name: Lingue di Tesseract (russo e inglese) per il cirillico
+        run: |
+          mkdir -p android/app/src/main/assets/tessdata
+          for l in rus eng; do
+            curl -sSfL -o android/app/src/main/assets/tessdata/$l.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/$l.traineddata
+          done
+          ls -l android/app/src/main/assets/tessdata
       - name: App (Compose) → APK
         working-directory: android
         run: gradle assembleDebug --no-daemon

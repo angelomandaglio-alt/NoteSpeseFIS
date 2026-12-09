@@ -132,10 +132,10 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
 
     val scatta = rememberScatto(pronta = { f ->
         scope.launch {
-            lettura = "Leggo lo scontrino…"
+            lettura = if (Foto.cirillico(t["paese"].orEmpty())) "Leggo lo scontrino (anche il cirillico, qualche secondo)…" else "Leggo lo scontrino…"
             val r = runCatching {
                 val pronta = Foto.prepara(contesto, f)
-                val testo = Foto.leggiTesto(contesto, pronta)
+                val testo = Foto.leggiTesto(contesto, pronta, t["paese"].orEmpty())
                 val nuova = Nucleo.esegui("nuova_spesa", "trasferta" to uuid).getOrThrow()
                 val campi = Nucleo.campi(nuova) + mapOf("qr" to qr, "testo" to testo, "file" to pronta.absolutePath)
                 val letti = withContext(Dispatchers.IO) { Nucleo.esegui("leggi_scontrino", *campi.toList().toTypedArray()) }.getOrThrow()
@@ -287,7 +287,7 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
             occupato = true
             runCatching {
                 val pronta = Foto.prepara(contesto, f)
-                val testo = Foto.leggiTesto(contesto, pronta)
+                val testo = Foto.leggiTesto(contesto, pronta, e.campi["paese"].orEmpty())
                 e.foto.add(FotoSpesa(pronta.absolutePath, nuova = FotoNuova(pronta.absolutePath, testo, "")))
                 // spesa nuova: si rileggono insieme tutte le foto (come sul PC),
                 // così la ricevuta del POS completa lo scontrino (es. «EUR»)

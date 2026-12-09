@@ -63,12 +63,26 @@ object Foto {
         pronta
     }
 
-    /** Testo dello scontrino, letto sul telefono (vuoto se non riesce). */
-    suspend fun leggiTesto(c: Context, foto: File): String = try {
-        val img = InputImage.fromFilePath(c, Uri.fromFile(foto))
-        TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img).await().text
-    } catch (e: Exception) {
-        ""
+    /** Paesi dove gli scontrini sono in cirillico. */
+    private val CIRILLICO = setOf("BY", "RU", "KZ", "UA", "KG", "TJ", "UZ", "MN", "BG", "RS", "MK", "ME", "BA")
+
+    fun cirillico(paese: String) = paese.uppercase() in CIRILLICO
+
+    /**
+     * Testo dello scontrino, letto sul telefono (vuoto se non riesce). Nei
+     * paesi col cirillico prima Tesseract (russo e inglese, come sul PC), poi
+     * il lettore di Google, che legge bene cifre e lettere latine.
+     */
+    suspend fun leggiTesto(c: Context, foto: File, paese: String = ""): String {
+        val google = try {
+            val img = InputImage.fromFilePath(c, Uri.fromFile(foto))
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(img).await().text
+        } catch (e: Exception) {
+            ""
+        }
+        if (!cirillico(paese)) return google
+        val tess = Tesseract.leggi(c, foto)
+        return listOf(tess, google).filter { it.isNotBlank() }.joinToString("\n")
     }
 
     /** Inquadra un QR dal vivo: il testo, o vuoto se l'utente chiude. */
@@ -132,5 +146,37 @@ fun rememberScatto(pronta: (File) -> Unit, annullato: () -> Unit = {}): () -> Un
                 scatto = f
                 fotocamera.launch(u)
             }
+    }
+}
+
+
+/** Tesseract (cirillico): le lingue sono nell'app e si copiano una volta sola. */
+object Tesseract {
+    private fun cartella(c: Context): File {
+        val base = File(c.filesDir, "tesseract")
+        val dati = File(base, "tessdata").apply { mkdirs() }
+        for (l in listOf("rus", "eng")) {
+            val f = File(dati, "$l.traineddata")
+            if (!f.exists() || f.length() == 0L) {
+                c.assets.open("tessdata/$l.traineddata").use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            }
+        }
+        return base
+    }
+
+    suspend fun leggi(c: Context, foto: File): String = withContext(Dispatchers.IO) {
+        try {
+            val bmp = BitmapFactory.decodeFile(foto.absolutePath) ?: return@withContext ""
+            val api = com.googlecode.tesseract.android.TessBaseAPI()
+            try {
+                if (!api.init(cartella(c).absolutePath, "rus+eng")) return@withContext ""
+                api.setImage(bmp)
+                api.getUTF8Text() ?: ""
+            } finally {
+                api.recycle()
+            }
+        } catch (e: Throwable) {
+            ""
+        }
     }
 }
