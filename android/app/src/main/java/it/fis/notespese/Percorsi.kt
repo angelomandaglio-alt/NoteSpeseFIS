@@ -272,13 +272,9 @@ private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esem
     val contesto = LocalContext.current
     val testo = e.campi[campo].orEmpty()
     val trovato = e.punto(campo) != null
+    val ricerca = ricercaLuoghi(if (ro || trovato) "" else testo)
     var proposte by remember { mutableStateOf(emptyList<Indirizzo>()) }
-    LaunchedEffect(testo, trovato) {
-        proposte = emptyList()
-        if (ro || trovato || testo.trim().length < 3) return@LaunchedEffect
-        kotlinx.coroutines.delay(600) // aspetta che smetti di scrivere
-        proposte = Mappa.cerca(contesto, testo)
-    }
+    LaunchedEffect(ricerca.risultati) { proposte = ricerca.risultati }
     val verde = Color(0xFF1E5E2E)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(etichetta, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -289,6 +285,9 @@ private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esem
             colors = if (trovato) OutlinedTextFieldDefaults.colors(focusedBorderColor = verde, unfocusedBorderColor = verde) else OutlinedTextFieldDefaults.colors(),
         )
         if (trovato) Text("Trovato sulla mappa", fontSize = 13.sp, color = verde, fontWeight = FontWeight.Bold)
+        if (!trovato && ricerca.cerca) Text("Cerco i luoghi…", fontSize = 13.sp, color = Tema.grigio)
+        if (!trovato && ricerca.finita && ricerca.risultati.isEmpty() && testo.trim().length >= 3)
+            Text("Nessun luogo trovato: scrivi meglio il nome, o scegli il punto sulla mappa.", fontSize = 13.sp, color = Tema.grigio)
         if (proposte.isNotEmpty()) {
             Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp), modifier = Modifier.fillMaxWidth()) {
                 Text("Indirizzi trovati sulla mappa: tocca quello giusto", fontSize = 12.sp, color = Tema.grigio,
@@ -308,4 +307,33 @@ private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esem
             }
         }
     }
+}
+
+
+/** Stato della ricerca dei luoghi mentre si scrive. */
+data class RicercaLuoghi(val risultati: List<Indirizzo> = emptyList(), val cerca: Boolean = false, val finita: Boolean = false)
+
+/**
+ * Cerca i luoghi del testo (dopo che hai smesso di scrivere): i risultati del
+ * telefono compaiono subito, quelli di OpenStreetMap (con i nomi) appena arrivano.
+ */
+@Composable
+fun ricercaLuoghi(testo: String): RicercaLuoghi {
+    val contesto = LocalContext.current
+    var stato by remember { mutableStateOf(RicercaLuoghi()) }
+    LaunchedEffect(testo) {
+        stato = RicercaLuoghi()
+        if (testo.trim().length < 3) return@LaunchedEffect
+        kotlinx.coroutines.delay(500) // aspetta che smetti di scrivere
+        stato = RicercaLuoghi(cerca = true)
+        kotlinx.coroutines.coroutineScope {
+            var google = emptyList<Indirizzo>()
+            var osm = emptyList<Indirizzo>()
+            val g = launch { google = Mappa.cercaGoogle(contesto, testo); stato = stato.copy(risultati = Mappa.unisci(osm, google)) }
+            val o = launch { osm = Mappa.cercaOsm(contesto, testo); stato = stato.copy(risultati = Mappa.unisci(osm, google)) }
+            g.join(); o.join()
+        }
+        stato = stato.copy(cerca = false, finita = true)
+    }
+    return stato
 }

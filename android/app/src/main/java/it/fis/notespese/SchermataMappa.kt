@@ -40,7 +40,9 @@ fun SchermataMappa(e: EditorPercorso, campo: String, iniziale: Indirizzo?, indie
     var luogo by remember { mutableStateOf(iniziale) }
     var cercando by remember { mutableStateOf(false) }
     var ricerca by remember { mutableStateOf("") }
+    val trovati = ricercaLuoghi(ricerca)
     var proposte by remember { mutableStateOf(emptyList<Indirizzo>()) }
+    LaunchedEffect(trovati.risultati) { proposte = trovati.risultati }
     var errore by remember { mutableStateOf("") }
     var mappa by remember { mutableStateOf<MapView?>(null) }
     val puntina = remember { mutableStateOf<Marker?>(null) }
@@ -67,13 +69,6 @@ fun SchermataMappa(e: EditorPercorso, campo: String, iniziale: Indirizzo?, indie
         luogo = null
         cercando = true
         scope.launch { luogo = Mappa.luogo(contesto, p); cercando = false }
-    }
-    // proposte della casella di ricerca
-    LaunchedEffect(ricerca) {
-        proposte = emptyList()
-        if (ricerca.trim().length < 3) return@LaunchedEffect
-        kotlinx.coroutines.delay(600)
-        proposte = Mappa.cerca(contesto, ricerca)
     }
     // all'apertura: il luogo da confermare, il punto già scelto, il testo scritto, o l'Italia
     LaunchedEffect(mappa) {
@@ -102,6 +97,8 @@ fun SchermataMappa(e: EditorPercorso, campo: String, iniziale: Indirizzo?, indie
         Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedTextField(ricerca, { ricerca = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Cerca un luogo (hotel, azienda, via…)") }, textStyle = LocalTextStyle.current.copy(fontSize = 16.sp))
+            if (trovati.cerca && proposte.isEmpty()) Text("Cerco…", fontSize = 13.sp, color = Tema.grigio)
+            if (trovati.finita && proposte.isEmpty() && ricerca.trim().length >= 3) Text("Nessun luogo trovato", fontSize = 13.sp, color = Tema.grigio)
             if (proposte.isNotEmpty()) Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(3.dp)) {
                 proposte.forEach { p ->
                     Column(Modifier.fillMaxWidth().clickable {

@@ -8,6 +8,7 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -43,11 +44,11 @@ private fun tipoLuogo(chiave: String, valore: String): String = when (valore) {
  * OSRM calcola la strada. È solo una proposta: i km si possono cambiare.
  */
 object Mappa {
-    private fun scarica(indirizzo: String): String {
+    private fun scarica(indirizzo: String, attesa: Int = 10_000): String {
         val c = URL(indirizzo).openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "NoteSpeseFIS/0.4 (app aziendale FIS Impianti)")
-        c.connectTimeout = 10_000
-        c.readTimeout = 20_000
+        c.setRequestProperty("User-Agent", "NoteSpeseFIS/0.5 (app aziendale FIS Impianti)")
+        c.connectTimeout = attesa
+        c.readTimeout = attesa * 2
         return c.inputStream.bufferedReader().use { it.readText() }
     }
 
@@ -71,23 +72,32 @@ object Mappa {
     /** Ultima posizione nota (senza chiederla di nuovo): serve a proporre prima i luoghi vicini. */
     @SuppressLint("MissingPermission")
     private suspend fun vicino(c: Context): Punto? = runCatching {
-        LocationServices.getFusedLocationProviderClient(c).lastLocation.await()?.let { Punto(it.latitude, it.longitude) }
+        kotlinx.coroutines.withTimeoutOrNull(1_500) {
+            LocationServices.getFusedLocationProviderClient(c).lastLocation.await()?.let { Punto(it.latitude, it.longitude) }
+        }
     }.getOrNull()
 
-    /**
-     * Luoghi che corrispondono al testo scritto (al massimo 6), con il **nome**
-     * (hotel, aeroporto, azienda…) e l'indirizzo: prima OpenStreetMap
-     * (Photon, conosce i nomi dei luoghi, prima quelli vicini), poi il
-     * servizio di indirizzi del telefono.
-     */
-    suspend fun cerca(c: Context, testo: String): List<Indirizzo> = withContext(Dispatchers.IO) {
-        val t = testo.trim()
-        if (t.length < 3) return@withContext emptyList()
-        val qui = vicino(c)
-        val osm = runCatching {
-            val q = URLEncoder.encode(t, "UTF-8")
+    /** Luoghi dal servizio di indirizzi del telefono (Google): veloce. */
+    suspend fun cercaGoogle(c: Context, testo: String): List<Indirizzo> = withContext(Dispatchers.IO) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            Geocoder(c, Locale.getDefault()).getFromLocationName(testo.trim(), 5).orEmpty().mapNotNull { a ->
+                val linea = a.getAddressLine(0) ?: return@mapNotNull null
+                val (via, resto) = linea.split(",", limit = 2).let { it[0].trim() to it.getOrElse(1) { "" }.trim() }
+                // il nome del luogo, se Google lo dà (non il solo numero civico)
+                val nome = a.featureName?.takeIf { f -> f.isNotBlank() && f != a.subThoroughfare && !linea.startsWith(f) }
+                if (nome != null) Indirizzo(nome, linea, Punto(a.latitude, a.longitude)) else Indirizzo(via, resto, Punto(a.latitude, a.longitude))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Luoghi da OpenStreetMap (Photon): conosce i nomi (hotel, aziende…), prima quelli vicini. */
+    suspend fun cercaOsm(c: Context, testo: String): List<Indirizzo> = withContext(Dispatchers.IO) {
+        runCatching {
+            val qui = vicino(c)
+            val q = URLEncoder.encode(testo.trim(), "UTF-8")
             val bias = qui?.let { String.format(Locale.US, "&lat=%.4f&lon=%.4f", it.lat, it.lon) } ?: ""
-            val f = JSONObject(scarica("https://photon.komoot.io/api/?limit=6&q=$q$bias")).getJSONArray("features")
+            val f = JSONObject(scarica("https://photon.komoot.io/api/?limit=6&q=$q$bias", attesa = 4_000)).getJSONArray("features")
             (0 until f.length()).map { i ->
                 val o = f.getJSONObject(i)
                 val p = o.getJSONObject("properties")
@@ -100,22 +110,23 @@ object Mappa {
                 Indirizzo(nome, dove, Punto(xy.getDouble(1), xy.getDouble(0)), tipoLuogo(p.optString("osm_key"), p.optString("osm_value")))
             }.filter { it.nome.isNotBlank() }
         }.getOrDefault(emptyList())
-        val google = runCatching {
-            @Suppress("DEPRECATION")
-            Geocoder(c, Locale.getDefault()).getFromLocationName(t, 4).orEmpty().mapNotNull { a ->
-                val linea = a.getAddressLine(0) ?: return@mapNotNull null
-                val (via, resto) = linea.split(",", limit = 2).let { it[0].trim() to it.getOrElse(1) { "" }.trim() }
-                // il nome del luogo, se Google lo dà (non il solo numero civico)
-                val nome = a.featureName?.takeIf { f -> f.isNotBlank() && f != a.subThoroughfare && !linea.startsWith(f) }
-                if (nome != null) Indirizzo(nome, linea, Punto(a.latitude, a.longitude)) else Indirizzo(via, resto, Punto(a.latitude, a.longitude))
-            }
-        }.getOrDefault(emptyList())
-        // senza doppioni (stesso punto a meno di 50 m)
+    }
+
+    /** Unisce le due ricerche: prima i luoghi con il nome, senza doppioni (50 m). */
+    fun unisci(osm: List<Indirizzo>, google: List<Indirizzo>): List<Indirizzo> {
         val tutti = mutableListOf<Indirizzo>()
         for (x in osm + google) {
             if (tutti.none { Math.abs(it.punto.lat - x.punto.lat) < 0.0005 && Math.abs(it.punto.lon - x.punto.lon) < 0.0005 }) tutti.add(x)
         }
-        tutti.take(6)
+        return tutti.take(6)
+    }
+
+    /** Le due ricerche insieme (per chi non mostra i risultati man mano). */
+    suspend fun cerca(c: Context, testo: String): List<Indirizzo> = kotlinx.coroutines.coroutineScope {
+        if (testo.trim().length < 3) return@coroutineScope emptyList()
+        val g = async { cercaGoogle(c, testo) }
+        val o = async { cercaOsm(c, testo) }
+        unisci(o.await(), g.await())
     }
 
     /** Il luogo in un punto toccato sulla mappa: nome (se c'è) e indirizzo. */
