@@ -66,7 +66,8 @@ fun SchermataRimborsi(indietro: () -> Unit) {
                 Riquadro {
                     Row(Modifier.fillMaxWidth()) {
                         Text(n["nome"].orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        Text(n["importo"].orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Tema.blu)
+                        if (n["zero"] == "1") Text(n["importo"].orEmpty(), fontSize = 15.sp, color = Tema.grigio)
+                        else Text(n["importo"].orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Tema.blu)
                     }
                     Text("${n["periodo"].orEmpty()} · inviata il ${n["inviata"].orEmpty()}", fontSize = 14.sp, color = Tema.grigio)
                     Row(verticalAlignment = Alignment.CenterVertically) {

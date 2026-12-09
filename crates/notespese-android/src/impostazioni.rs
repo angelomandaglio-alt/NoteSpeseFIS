@@ -92,7 +92,9 @@ fn rimborsi(ar: &Archivio) -> Result<String, String> {
             ("inviata", inviata),
             ("stato", n.stato.clone()),
             ("motivo", n.motivo.clone()),
-            ("importo", euro(n.rimborso)),
+            // tutto con la carta aziendale: niente da rimborsare
+            ("importo", if n.rimborso == 0 { "nulla da rimborsare".into() } else { euro(n.rimborso) }),
+            ("zero", if n.rimborso == 0 { "1" } else { "0" }.into()),
             ("verificabile", if rimborsata { "1" } else { "0" }.into()),
             ("ricevuto", n.verificata.map(|d| d.formato_it()).unwrap_or_default()),
         ]));
