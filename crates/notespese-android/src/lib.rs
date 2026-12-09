@@ -10,6 +10,7 @@
 //! in Kotlin. Il ponte JNI è scritto a mano (tre funzioni della JVM), senza
 //! librerie in più.
 
+mod nota;
 mod percorsi;
 mod spese;
 
@@ -121,7 +122,24 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             let e = notespese_core::sincro::sincronizza(&database, &url)?;
             Ok(e.testo())
         }
+        // invio della nota spese al server (come «Invia al server» sul PC)
+        "invia_nota" => {
+            let trasferta = campo(a, "trasferta");
+            if let Some(perche) = nota::perche_non_inviabile(ar, &trasferta)? {
+                return Err(perche);
+            }
+            let url = ar.server_url()?;
+            let n = notespese_core::invio::nota_della_trasferta(ar, &trasferta)?;
+            // la rete senza il lucchetto: intanto l'app resta usabile
+            drop(g);
+            notespese_core::invio::invia_nota(&url, &n)?;
+            let g = APERTO.lock().map_err(|_| "archivio bloccato".to_string())?;
+            let ap = g.as_ref().ok_or("archivio non aperto")?;
+            ap.archivio.segna_inviata(&trasferta)?;
+            Ok(String::new())
+        }
         altro => spese::esegui(ar, altro, a)
+            .or_else(|| nota::esegui(ar, altro, a))
             .or_else(|| percorsi::esegui(ar, altro, a))
             .unwrap_or_else(|| Err(format!("comando sconosciuto: {altro}"))),
     }

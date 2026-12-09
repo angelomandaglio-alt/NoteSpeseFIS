@@ -285,7 +285,7 @@ private fun CampoLuogo(e: EditorPercorso, campo: String, etichetta: String, esem
             colors = if (trovato) OutlinedTextFieldDefaults.colors(focusedBorderColor = verde, unfocusedBorderColor = verde) else OutlinedTextFieldDefaults.colors(),
         )
         if (trovato) Text("Trovato sulla mappa", fontSize = 13.sp, color = verde, fontWeight = FontWeight.Bold)
-        if (!trovato && ricerca.cerca) Text("Cerco i luoghi…", fontSize = 13.sp, color = Tema.grigio)
+        if (!trovato && ricerca.cerca) Text(if (ricerca.risultati.isEmpty()) "Cerco i luoghi…" else "Cerco anche i nomi dei luoghi… intanto puoi già scegliere", fontSize = 13.sp, color = Tema.grigio)
         if (!trovato && ricerca.finita && ricerca.risultati.isEmpty() && testo.trim().length >= 3)
             Text("Nessun luogo trovato: scrivi meglio il nome, o scegli il punto sulla mappa.", fontSize = 13.sp, color = Tema.grigio)
         if (proposte.isNotEmpty()) {

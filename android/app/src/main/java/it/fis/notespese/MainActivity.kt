@@ -101,6 +101,14 @@ fun Navigazione(nome: String) {
         is Schermo.Percorsi -> SchermataPercorsi(s.trasferta, s.modificabile, ::vai, ::indietro)
         is Schermo.Percorso -> SchermataPercorso(s.editor, ::vai, ::indietro)
         is Schermo.Mappa -> SchermataMappa(s.editor, s.campo, s.iniziale, ::indietro)
+        is Schermo.Nota -> SchermataNota(s.trasferta, s.titolo, ::vai, ::indietro)
+        is Schermo.Anteprima -> SchermataAnteprima(s.trasferta, s.titolo, s.file, ::vai, ::indietro)
+        is Schermo.Invio -> SchermataInvio(s.trasferta, s.titolo, fatto = {
+            // inviata: si torna alla trasferta (che ora è «inviata»)
+            while (pila.size > 1 && pila.last() !is Schermo.Trasferta) pila.removeAt(pila.size - 1)
+            val t = pila.last()
+            if (t is Schermo.Trasferta) { pila.removeAt(pila.size - 1); pila.add(Schermo.Trasferta(t.uuid)) }
+        }, indietro = ::indietro)
     }
 }
 

@@ -55,6 +55,9 @@ sealed interface Schermo {
     data class Percorsi(val trasferta: String, val modificabile: Boolean) : Schermo
     class Percorso(val editor: EditorPercorso) : Schermo
     class Mappa(val editor: EditorPercorso, val campo: String, val iniziale: Indirizzo? = null) : Schermo
+    data class Nota(val trasferta: String, val titolo: String) : Schermo
+    data class Anteprima(val trasferta: String, val titolo: String, val file: String) : Schermo
+    data class Invio(val trasferta: String, val titolo: String) : Schermo
 }
 
 /** Foto di una spesa: già allegata (con UUID) o appena fatta. */
@@ -204,6 +207,14 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
                 HorizontalDivider(color = Tema.sfondo)
                 Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Percorsi(uuid, t["modificabile"] == "1")) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Percorsi in auto (${t["percorsi"].orEmpty()})", fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
+                }
+                HorizontalDivider(color = Tema.sfondo)
+                Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Nota(uuid, "${t["commessa"].orEmpty()} - ${t["luogo"].orEmpty().ifBlank { t["paese"].orEmpty() }}")) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Nota spese", fontSize = 17.sp)
+                        Text(if (t["stato"].orEmpty().isEmpty()) "riepilogo, anteprima PDF, invio" else "sul server: ${t["stato"]}", fontSize = 14.sp, color = Tema.grigio)
+                    }
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
                 }
             }
