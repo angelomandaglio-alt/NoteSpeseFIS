@@ -272,6 +272,23 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
                 val pronta = Foto.prepara(contesto, f)
                 val testo = Foto.leggiTesto(contesto, pronta)
                 e.foto.add(FotoSpesa(pronta.absolutePath, nuova = FotoNuova(pronta.absolutePath, testo, "")))
+                // spesa nuova: si rileggono insieme tutte le foto (come sul PC),
+                // così la ricevuta del POS completa lo scontrino (es. «EUR»)
+                if (e.nuova) {
+                    val nuove = e.foto.mapNotNull { it.nuova }
+                    val campi = e.campi + mapOf(
+                        "marche" to e.marche.joinToString(","),
+                        "qr" to nuove.map { it.qr }.filter { it.isNotBlank() }.joinToString("\n"),
+                        "testo" to nuove.joinToString("\n") { it.testo },
+                        "file" to (nuove.firstOrNull()?.file ?: ""),
+                    )
+                    withContext(Dispatchers.IO) { Nucleo.esegui("leggi_scontrino", *campi.toList().toTypedArray()) }.onSuccess { t ->
+                        val c = Nucleo.campi(t)
+                        e.campi = c
+                        e.marche = c["marche"].orEmpty().split(',').filter { it.isNotBlank() }.toSet()
+                        e.dalQr = c["dal_qr"].orEmpty().split(',').filter { it.isNotBlank() }.toSet()
+                    }
+                }
                 // ricevuta del POS: la spesa è pagata con la carta
                 val r = Nucleo.campi(Nucleo.esegui("foto_aggiunta", "testo" to testo, "pagamento" to (e.campi["pagamento"] ?: "")).getOrDefault(""))
                 r["pagamento"]?.let { p ->

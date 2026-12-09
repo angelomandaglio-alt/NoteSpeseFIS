@@ -293,6 +293,9 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
     let dal_testo: DatiQr = if testo.trim().is_empty() { DatiQr::default() } else { estrai(&[testo.as_str()], &ctx) };
     let mut qr_campi: Vec<&'static str> = Vec::new();
     let mut marche: Vec<&'static str> = Vec::new();
+    // valori prima della lettura e campi già da controllare
+    let prima: Vec<(String, String)> = a.to_vec();
+    let gia_marcati: Vec<String> = campo(a, "marche").split(',').filter(|x| !x.is_empty()).map(String::from).collect();
     // prima il QR (sicuro), poi il testo (da controllare)
     for (d, sicuro) in [(&dal_qr, true), (&dal_testo, false)] {
         let mut letti: Vec<(&'static str, String)> = Vec::new();
@@ -327,10 +330,11 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
             if qr_campi.contains(&k) {
                 continue; // il QR vince sul testo
             }
-            metti(&mut f, k, v);
+            metti(&mut f, k, v.clone());
             if sicuro {
                 qr_campi.push(k);
-            } else if !marche.contains(&k) {
+            } else if !marche.contains(&k) && (campo(&prima, k) != v || gia_marcati.iter().any(|x| x == k)) {
+                // da controllare solo se la lettura l'ha cambiato (come sul PC)
                 marche.push(k);
             }
         }
@@ -339,8 +343,14 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
         }
     }
     // data non letta: resta quella di oggi, da controllare
-    if !qr_campi.contains(&"data") && !marche.contains(&"data") {
+    if !qr_campi.contains(&"data") && !marche.contains(&"data") && gia_marcati.iter().any(|x| x == "data") {
         marche.push("data");
+    }
+    // gli altri campi già da controllare restano tali (se non arrivano dal QR)
+    for k in ["ora", "esercente", "categoria", "importo", "valuta", "pagamento"] {
+        if gia_marcati.iter().any(|x| x == k) && !qr_campi.contains(&k) && !marche.contains(&k) {
+            marche.push(k);
+        }
     }
     // cambio del giorno giusto per la valuta letta
     let valuta = campo(&f, "valuta");
@@ -348,7 +358,7 @@ fn leggi_scontrino(ar: &Archivio, a: &[(String, String)]) -> Result<String, Stri
     let (c, nota, controlla) = cambio(ar, &valuta, giorno);
     metti(&mut f, "cambio", c);
     metti(&mut f, "nota_cambio", nota);
-    if controlla {
+    if controlla && !marche.contains(&"cambio") {
         marche.push("cambio");
     }
     metti(&mut f, "origine", Origine::Foto.codice().into());
@@ -471,6 +481,22 @@ mod prove {
         assert_eq!(campo(&l, "importo"), "74,00", "{l:?}");
         assert!(campo(&l, "marche").contains("importo"));
         assert_eq!(campo(&l, "origine"), "foto");
+
+        // trasferta in sterline, scontrino italiano senza «€» letto bene:
+        // la ricevuta del POS aggiunta dopo porta l'euro
+        let mut g = n.clone();
+        g.retain(|(k, _)| k != "valuta");
+        g.push(("valuta".into(), "GBP".into()));
+        g.push(("qr".into(), String::new()));
+        g.push(("testo".into(), "AUTOGRILL\nAEROPORTO LINATE\nTOTALE 11,40".into()));
+        let solo = coppie(&esegui(&a, "leggi_scontrino", &g).unwrap().unwrap());
+        assert!(!campo(&solo, "marche").split(',').any(|x| x == "valuta"), "valuta non cambiata: non da controllare {solo:?}");
+        let mut g2 = solo.clone();
+        g2.push(("qr".into(), String::new()));
+        g2.push(("testo".into(), "AUTOGRILL\nAEROPORTO LINATE\nTOTALE 11,40\nNEXI\nACQUISTO\nVISA CONTACTLESS\nPAN ************6529\nTRANSAZIONE AUTORIZZATA\nIMPORTO EUR 11,40".into()));
+        let tutte = coppie(&esegui(&a, "leggi_scontrino", &g2).unwrap().unwrap());
+        assert_eq!(campo(&tutte, "valuta"), "EUR", "{tutte:?}");
+        assert!(campo(&tutte, "marche").split(',').any(|x| x == "valuta"));
 
         // salvataggio: serve la categoria
         let mut s = l.clone();
