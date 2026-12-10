@@ -6,9 +6,10 @@
 //! SQLite come nell'app.
 //!
 //! Avvio: `notespese-server.exe [--porta 8080] [--db percorso\server.db]`,
-//! poi nel browser `http://localhost:8080`. Ascolta solo su questo PC
-//! (127.0.0.1): per la prova non è raggiungibile da altri. Con `--rete`
-//! ascolta su tutta la rete (per provare il telefono sullo stesso Wi-Fi).
+//! poi nel browser `http://localhost:8080`. Ascolta su tutta la rete (i
+//! telefoni sullo stesso Wi-Fi, sull'hotspot o col cavo lo trovano da soli,
+//! con la ricerca UDP sulla porta 8079). Con `--solo-questo-pc` ascolta
+//! solo su 127.0.0.1.
 
 mod archivio;
 mod backup;
@@ -36,8 +37,9 @@ fn main() {
     let argomenti: Vec<String> = std::env::args().collect();
     let valore = |nome: &str| argomenti.iter().position(|a| a == nome).and_then(|i| argomenti.get(i + 1)).cloned();
     let porta: u16 = valore("--porta").and_then(|p| p.parse().ok()).unwrap_or(8080);
-    // di base solo questo PC; «--rete» lo apre alla rete (es. il telefono sul Wi-Fi)
-    let rete = argomenti.iter().any(|a| a == "--rete");
+    // di base aperto alla rete (telefoni sul Wi-Fi, hotspot, cavo);
+    // «--solo-questo-pc» lo chiude ai soli programmi di questo PC
+    let rete = !argomenti.iter().any(|a| a == "--solo-questo-pc");
     let indirizzo_ascolto = if rete { "0.0.0.0" } else { "127.0.0.1" };
     let percorso = valore("--db").map(PathBuf::from).unwrap_or_else(|| cartella_dati().join("notespese-server.db"));
     if let Some(c) = percorso.parent() {
@@ -67,7 +69,10 @@ fn main() {
     println!("Note Spese FIS · server di prova");
     println!("Pagine:   {indirizzo}");
     if rete {
-        println!("In rete:  anche dagli altri dispositivi, con l'indirizzo di questo PC (es. http://192.168.1.20:{porta})");
+        println!("In rete:  {} (i telefoni lo trovano da soli: Impostazioni › Cerca il server)", pagine::indirizzo_telefoni(&archivio));
+        rispondi_alle_ricerche(porta);
+    } else {
+        println!("Solo questo PC (--solo-questo-pc): i telefoni non lo raggiungono.");
     }
     println!("Database: {}", percorso.display());
     println!("Nell'app del PC: Impostazioni › Server = {indirizzo}");
@@ -83,6 +88,22 @@ fn main() {
         let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
         servi(&archivio, &mut s);
     }
+}
+
+/// Risponde ai telefoni che cercano il server sulla rete (UDP).
+fn rispondi_alle_ricerche(porta: u16) {
+    let Ok(u) = std::net::UdpSocket::bind(("0.0.0.0", notespese_core::invio::PORTA_RICERCA)) else {
+        eprintln!("Ricerca automatica non attiva (porta UDP {} occupata): sul telefono scrivi l'indirizzo a mano.", notespese_core::invio::PORTA_RICERCA);
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut b = [0u8; 256];
+        while let Ok((n, da)) = u.recv_from(&mut b) {
+            if let Some(r) = notespese_core::invio::rispondi_ricerca(&b[..n], porta) {
+                let _ = u.send_to(r.as_bytes(), da);
+            }
+        }
+    });
 }
 
 fn servi(a: &ArchivioServer, s: &mut TcpStream) {

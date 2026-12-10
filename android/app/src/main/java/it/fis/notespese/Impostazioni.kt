@@ -111,6 +111,8 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
     var cambiaServer by remember { mutableStateOf(false) }
     var server by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
+    var cercando by remember { mutableStateOf(false) }
+    var esitoRicerca by remember { mutableStateOf("") }
     var nomeWa by remember { mutableStateOf("") }
     var numeroWa by remember { mutableStateOf("") }
     fun carica() {
@@ -130,6 +132,17 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                 Row { Text("Persona", fontSize = 15.sp, color = Tema.grigio, modifier = Modifier.width(96.dp)); Text(base["persona"].orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.Medium) }
                 Row { Text("Server", fontSize = 15.sp, color = Tema.grigio, modifier = Modifier.width(96.dp)); Text(base["server"].orEmpty(), fontSize = 16.sp) }
                 Text("La persona la decide l'ufficio con l'attivazione: qui non si cambia.", fontSize = 13.sp, color = Tema.grigio)
+                OutlinedButton(onClick = {
+                    cercando = true; esitoRicerca = ""
+                    scope.launch {
+                        val r = withContext(Dispatchers.IO) { Nucleo.esegui("cerca_server") }
+                        cercando = false
+                        esitoRicerca = r.fold({ "Server trovato: ${Nucleo.campi(it)["server"]}" }, { it.message ?: "" })
+                        carica()
+                    }
+                }, enabled = !cercando, modifier = Modifier.fillMaxWidth()) { Text(if (cercando) "Cerco il server…" else "Cerca il server sulla rete", fontSize = 16.sp) }
+                if (esitoRicerca.isNotEmpty()) Text(esitoRicerca, fontSize = 14.sp, color = if (esitoRicerca.startsWith("Server trovato")) VERDE else Tema.avviso)
+                Text("Sullo stesso Wi-Fi del PC, sull'hotspot del telefono o col cavo: il telefono trova il server da solo. Lo cerca anche quando la sincronizzazione non lo trova più.", fontSize = 13.sp, color = Tema.grigio)
                 if (!cambiaServer) TextButton(onClick = { server = base["server"].orEmpty(); cambiaServer = true }, contentPadding = PaddingValues(0.dp)) {
                     Text("Cambia l'indirizzo del server", fontSize = 14.sp)
                 } else {

@@ -16,7 +16,10 @@ object Nucleo {
     private external fun chiama(comando: String, argomenti: String): String
 
     /** Esegue un comando: il contenuto della risposta, o un errore. */
-    fun esegui(comando: String, vararg argomenti: Pair<String, String>): Result<String> {
+    fun esegui(comando: String, vararg argomenti: Pair<String, String>): Result<String> =
+        ReteLocale.esegui(comando, argomenti) { esegui0(comando, it) }
+
+    private fun esegui0(comando: String, argomenti: Array<out Pair<String, String>>): Result<String> {
         val corpo = argomenti.joinToString("&") { (k, v) -> "${codifica(k)}=${codifica(v)}" }
         val r = chiama(comando, corpo)
         val testo = r.substringAfter('\n', "")

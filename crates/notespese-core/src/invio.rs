@@ -554,3 +554,82 @@ mod prove {
         assert_eq!(decodifica_stati(&codifica_stati(&s))[0].motivo, "manca lo scontrino");
     }
 }
+
+// ----------------------------------------------------------------------
+// Ricerca del server sulla rete locale (Wi-Fi, hotspot, cavo)
+// ----------------------------------------------------------------------
+
+/// Porta UDP su cui il server risponde a «dov'è Note Spese?».
+pub const PORTA_RICERCA: u16 = 8079;
+const DOMANDA_RICERCA: &str = "notespese-cerca-server";
+const RISPOSTA_RICERCA: &str = "notespese-server porta=";
+
+/// Il server: risposta a un pacchetto di ricerca (None se non è una ricerca).
+pub fn rispondi_ricerca(pacchetto: &[u8], porta: u16) -> Option<String> {
+    (pacchetto == DOMANDA_RICERCA.as_bytes()).then(|| format!("{RISPOSTA_RICERCA}{porta}"))
+}
+
+/// Cerca i server Note Spese sulla rete: manda la domanda a tutti
+/// (255.255.255.255 e gli indirizzi di broadcast dati, es. quello del Wi-Fi)
+/// e raccoglie le risposte per `attesa`. Ritorna gli indirizzi `http://IP:porta`.
+pub fn cerca_server(broadcast: &[String], attesa: Duration) -> Vec<String> {
+    let mut dest: Vec<std::net::SocketAddr> = vec![(std::net::Ipv4Addr::BROADCAST, PORTA_RICERCA).into()];
+    for b in broadcast {
+        if let Ok(ip) = b.trim().parse::<std::net::Ipv4Addr>() {
+            dest.push((ip, PORTA_RICERCA).into());
+        }
+    }
+    cerca_server_su(&dest, attesa)
+}
+
+/// Come [`cerca_server`], verso indirizzi precisi.
+pub fn cerca_server_su(destinazioni: &[std::net::SocketAddr], attesa: Duration) -> Vec<String> {
+    let mut trovati: Vec<String> = Vec::new();
+    let Ok(u) = std::net::UdpSocket::bind("0.0.0.0:0") else { return trovati };
+    let _ = u.set_broadcast(true);
+    for d in destinazioni {
+        let _ = u.send_to(DOMANDA_RICERCA.as_bytes(), d);
+    }
+    let fine = std::time::Instant::now() + attesa;
+    let mut buf = [0u8; 256];
+    loop {
+        let resto = fine.saturating_duration_since(std::time::Instant::now());
+        if resto.is_zero() || u.set_read_timeout(Some(resto)).is_err() {
+            break;
+        }
+        let Ok((n, da)) = u.recv_from(&mut buf) else { break };
+        let t = String::from_utf8_lossy(&buf[..n]);
+        if let Some(porta) = t.strip_prefix(RISPOSTA_RICERCA).and_then(|p| p.trim().parse::<u16>().ok()) {
+            let url = format!("http://{}:{porta}", da.ip());
+            if !trovati.contains(&url) {
+                trovati.push(url);
+            }
+        }
+    }
+    trovati
+}
+
+/// L'errore dice che il server non si raggiunge (rete, indirizzo cambiato).
+pub fn server_non_raggiungibile(errore: &str) -> bool {
+    errore.contains("non raggiungibile")
+}
+
+#[cfg(test)]
+mod prove_ricerca {
+    use super::*;
+
+    #[test]
+    fn il_server_risponde_alla_ricerca() {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let indirizzo = s.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut b = [0u8; 64];
+            let (n, da) = s.recv_from(&mut b).unwrap();
+            let r = rispondi_ricerca(&b[..n], 8080).unwrap();
+            s.send_to(r.as_bytes(), da).unwrap();
+        });
+        assert_eq!(cerca_server_su(&[indirizzo], Duration::from_millis(800)), vec!["http://127.0.0.1:8080".to_string()]);
+        assert!(rispondi_ricerca(b"altro", 8080).is_none());
+        assert!(server_non_raggiungibile(&chiama("http://127.0.0.1:1", "GET", "/", "").unwrap_err()));
+    }
+}

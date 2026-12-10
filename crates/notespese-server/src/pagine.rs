@@ -450,7 +450,7 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
         let solo_qui = if a.impostazione("ascolto_rete").as_deref() == Some("1") {
             String::new()
         } else {
-            "<span style=\"color:#9A5B00;font-weight:700\">Il server ascolta solo su questo PC: per il telefono va acceso con --rete.</span>".to_string()
+            "<span style=\"color:#9A5B00;font-weight:700\">Il server ascolta solo su questo PC: è stato acceso con --solo-questo-pc: per il telefono va acceso senza.</span>".to_string()
         };
         format!(
             "<div class=\"azioni\" style=\"border:2px solid #1F5FA8;align-items:flex-start\"><div style=\"background:#fff;padding:6px;border:1px solid #D0D7E2;border-radius:8px\">{qr}</div>
@@ -498,7 +498,7 @@ pub fn indirizzo_telefoni(a: &ArchivioServer) -> String {
 
 /// Indirizzo IP con cui questo PC esce sulla rete (non manda niente: chiede
 /// solo al sistema quale scheda userebbe).
-fn ip_di_questo_pc() -> String {
+pub fn ip_di_questo_pc() -> String {
     std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|u| {
             u.connect("10.254.254.254:9")?;

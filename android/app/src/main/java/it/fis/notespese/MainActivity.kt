@@ -45,6 +45,7 @@ object Tema {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ReteLocale.inizia(this)
         // ANDROID_ID: fisso per questo telefono (anche dopo cancellazione dei dati):
         // riattivandolo resta un dispositivo solo sul server. Il MAC Android non lo dà più.
         @android.annotation.SuppressLint("HardwareIds")

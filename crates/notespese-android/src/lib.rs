@@ -128,7 +128,25 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             // la sincronizzazione apre una sua connessione: si lascia il lucchetto
             let dispositivo = ar.dispositivo.clone();
             drop(g);
-            match notespese_core::sincro::sincronizza(&database, &url) {
+            let mut esito = notespese_core::sincro::sincronizza(&database, &url);
+            // server non trovato (es. indirizzo dell'hotspot cambiato): lo si cerca
+            // sulla rete e, se è da un'altra parte, si riprova lì
+            let mut nuovo = String::new();
+            if esito.as_ref().is_err_and(|e| notespese_core::invio::server_non_raggiungibile(e)) {
+                let trovati = notespese_core::invio::cerca_server(&broadcast(a), std::time::Duration::from_millis(1500));
+                if let Some(t) = trovati.into_iter().find(|t| *t != url) {
+                    esito = notespese_core::sincro::sincronizza(&database, &t);
+                    if esito.is_ok() {
+                        let g = APERTO.lock().map_err(|_| "archivio bloccato".to_string())?;
+                        if let Some(ap) = g.as_ref() {
+                            ap.archivio.imposta_server_url(&t)?;
+                        }
+                        nuovo = t;
+                    }
+                }
+            }
+            match esito {
+                Ok(e) if !nuovo.is_empty() => Ok(format!("{} (server trovato in rete: {nuovo})", e.testo())),
                 Ok(e) => Ok(e.testo()),
                 // l'ufficio ha bloccato il telefono (perso, o attivato su uno
                 // nuovo): via i dati dal telefono, quelli inviati restano sul server
@@ -144,6 +162,17 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
                 }
                 Err(e) => Err(e),
             }
+        }
+        // cerca il server sulla rete e, se lo trova, ne salva l'indirizzo
+        "cerca_server" => {
+            drop(g);
+            let trovati = notespese_core::invio::cerca_server(&broadcast(a), std::time::Duration::from_millis(2000));
+            let primo = trovati.first().cloned().ok_or(
+                "nessun server trovato su questa rete: il PC del server deve essere acceso e sulla stessa rete (stesso Wi-Fi, hotspot del telefono o cavo). Se la rete isola i dispositivi, usa l'hotspot del telefono",
+            )?;
+            let g = APERTO.lock().map_err(|_| "archivio bloccato".to_string())?;
+            g.as_ref().ok_or("archivio non aperto")?.archivio.imposta_server_url(&primo)?;
+            Ok(format!("server={}&altri={}", enc(&primo), trovati.len() - 1))
         }
         // invio della nota spese al server (come «Invia al server» sul PC)
         "invia_nota" => {
@@ -188,6 +217,11 @@ fn id_breve(uuid: &str) -> String {
     let h: String = uuid.chars().filter(char::is_ascii_hexdigit).take(8).collect::<String>().to_uppercase();
     if h.len() < 8 { return uuid.to_string(); }
     format!("NS-{}-{}", &h[..4], &h[4..])
+}
+
+/// Indirizzi di broadcast delle reti locali, dati dall'app (es. Wi-Fi).
+fn broadcast(a: &[(String, String)]) -> Vec<String> {
+    campo(a, "broadcast").split(',').filter(|s| !s.trim().is_empty()).map(str::to_string).collect()
 }
 
 fn enc(t: &str) -> String {
