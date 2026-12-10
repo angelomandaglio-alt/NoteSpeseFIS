@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -94,7 +95,7 @@ fun Navigazione(nome: String) {
     fun indietro() { if (pila.size > 1) pila.removeAt(pila.size - 1) }
     BackHandler(enabled = pila.size > 1) { indietro() }
     when (val s = pila.last()) {
-        Schermo.Trasferte -> Trasferte(nome, menu = { vai(it) }) { vai(Schermo.Trasferta(it)) }
+        Schermo.Trasferte -> Trasferte(nome, menu = { vai(it) }, modifica = { vai(Schermo.NuovaTrasferta(it)) }) { vai(Schermo.Trasferta(it)) }
         is Schermo.Trasferta -> SchermataTrasferta(s.uuid, ::vai, ::indietro)
         is Schermo.Elenco -> SchermataElenco(s.trasferta, ::vai, ::indietro)
         is Schermo.Spesa -> SchermataSpesa(s.editor, opzioni, ::vai, ::indietro)
@@ -111,6 +112,12 @@ fun Navigazione(nome: String) {
             if (t is Schermo.Trasferta) { pila.removeAt(pila.size - 1); pila.add(Schermo.Trasferta(t.uuid)) }
         }, impostazioni = { vai(Schermo.Impostazioni) }, indietro = ::indietro)
         Schermo.Rimborsi -> SchermataRimborsi(::indietro)
+        Schermo.Commesse -> SchermataCommesse(::vai, ::indietro)
+        is Schermo.Commessa -> SchermataCommessa(s.uuid, ::indietro)
+        is Schermo.NuovaTrasferta -> SchermataNuovaTrasferta(s.uuid,
+            fatto = { u -> indietro(); if (s.uuid.isEmpty()) vai(Schermo.Trasferta(u)) },
+            cancellata = { while (pila.size > 1) pila.removeAt(pila.size - 1) },
+            indietro = ::indietro)
         Schermo.Impostazioni -> SchermataImpostazioni(::indietro)
     }
 }
@@ -185,7 +192,7 @@ fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
 }
 
 @Composable
-fun Trasferte(nome: String, menu: (Schermo) -> Unit, apri: (String) -> Unit) {
+fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit, apri: (String) -> Unit) {
     var elenco by remember { mutableStateOf(listOf<Trasferta>()) }
     var esito by remember { mutableStateOf("") }
     var occupato by remember { mutableStateOf(false) }
@@ -217,15 +224,20 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, apri: (String) -> Unit) {
             Box(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp)) {
                 IconButton(onClick = { aperto = true }) { Icon(androidx.compose.material.icons.Icons.Filled.Menu, "Menu", tint = Color.White) }
                 DropdownMenu(expanded = aperto, onDismissRequest = { aperto = false }) {
+                    DropdownMenuItem(text = { Text("Commesse", fontSize = 18.sp) }, onClick = { aperto = false; menu(Schermo.Commesse) })
                     DropdownMenuItem(text = { Text("Rimborsi", fontSize = 18.sp) }, onClick = { aperto = false; menu(Schermo.Rimborsi) })
                     DropdownMenuItem(text = { Text("Impostazioni", fontSize = 18.sp) }, onClick = { aperto = false; menu(Schermo.Impostazioni) })
                 }
             }
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
-            if (elenco.isEmpty()) item { Text("Nessuna trasferta: si creano sul PC (per ora) e arrivano con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
+            if (elenco.isEmpty()) item { Text("Nessuna trasferta: creane una con «+ Nuova trasferta», o arrivano dal PC con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
             items(elenco, key = { it.uuid }) { t ->
-                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // matita a sinistra: modifica la trasferta (date, paese, commessa)
+                OutlinedButton(onClick = { modifica(t.uuid) }, modifier = Modifier.width(52.dp).height(52.dp), contentPadding = PaddingValues(0.dp),
+                    shape = RoundedCornerShape(14.dp)) { Icon(androidx.compose.material.icons.Icons.Filled.Edit, "Modifica la trasferta", tint = Tema.blu) }
+                Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.weight(1f)) {
                     Column(Modifier.clickable { apri(t.uuid) }.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("${t.commessa} - ${t.luogo.ifBlank { t.paese }} (${t.paese})", fontSize = 20.sp, fontWeight = FontWeight.Bold)
@@ -239,12 +251,18 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, apri: (String) -> Unit) {
                         }
                     }
                 }
+                }
             }
         }
         Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (esito.isNotEmpty()) Text(esito, fontSize = 14.sp, color = Tema.grigio)
-            Button(onClick = { sincronizza() }, enabled = !occupato, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
-                Text(if (occupato) "Sincronizzazione…" else "Sincronizza", fontSize = 17.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { sincronizza() }, enabled = !occupato, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text(if (occupato) "Sincronizzo…" else "Sincronizza", fontSize = 16.sp)
+                }
+                Button(onClick = { menu(Schermo.NuovaTrasferta("")) }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(14.dp)) {
+                    Text("+ Nuova trasferta", fontSize = 16.sp)
+                }
             }
         }
     }

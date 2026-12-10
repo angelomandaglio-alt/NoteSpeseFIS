@@ -141,6 +141,11 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
         ("home", "/home", if r == Ruolo::Amministrazione { "Da rimborsare" } else { "Note da approvare" }, in_attesa),
         ("archivio", "/archivio", "Archivio note", 0),
     ];
+    // commesse del server: le gestiscono Responsabili e Amministrazione
+    if r == Ruolo::Responsabile || r == Ruolo::Amministrazione {
+        let proposte = a.proposte().map(|v| v.len()).unwrap_or(0);
+        voci.push(("commesse", "/commesse", "Commesse", proposte));
+    }
     if r == Ruolo::Amministratore {
         voci.push(("utenti", "/utenti", "Utenti e dispositivi", 0));
         voci.push(("server", "/server", "Server e backup", 0));
@@ -533,4 +538,90 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
         h(&format!("http://{}:{}", ip_di_questo_pc(), a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()))),
     );
     con_menu(a, Ruolo::Amministratore, "server", "Server e backup", avviso, errore, &contenuto)
+}
+
+
+/// Pagina «Commesse» (Responsabili e Amministrazione): commesse del server,
+/// attive e disattivate, e commesse proposte dai tecnici da collegare.
+pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova: bool) -> String {
+    let master = a.commesse_master().unwrap_or_default();
+    let proposte = a.proposte().unwrap_or_default();
+    let modulo_nuova = if nuova {
+        "<form class=\"azioni\" method=\"post\" action=\"/commesse/nuova\" style=\"align-items:flex-end\">
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 140px\"><span style=\"font-size:13px;font-weight:700\">Numero</span><input name=\"numero\" placeholder=\"es. 23105\" required></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Cliente / impianto</span><input name=\"cliente\" placeholder=\"es. Shottonmill\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 180px\"><span style=\"font-size:13px;font-weight:700\">Località</span><input name=\"luogo\" placeholder=\"es. Chester\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 110px\"><span style=\"font-size:13px;font-weight:700\">Paese</span><input name=\"paese\" placeholder=\"GB\" maxlength=\"2\"></label>
+        <button class=\"btn-verde\">Crea e attiva</button></form>".to_string()
+    } else {
+        String::new()
+    };
+    let opzioni: String = master
+        .iter()
+        .map(|m| format!("<option value=\"{}\">{} – {}{}</option>", h(&m.uuid), h(&m.numero), h(&m.cliente), if m.attiva { "" } else { " (disattivata)" }))
+        .collect();
+    let riquadro_proposte = if proposte.is_empty() {
+        String::new()
+    } else {
+        let righe: String = proposte
+            .iter()
+            .map(|p| {
+                let testo = [p.numero.clone(), p.luogo.clone()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+                let nascosti = format!("<input type=\"hidden\" name=\"utente\" value=\"{}\"><input type=\"hidden\" name=\"provvisoria\" value=\"{}\">", h(&p.utente), h(&p.uuid));
+                let simile = match &p.simile {
+                    Some(m) => format!(
+                        "<span class=\"ok\" style=\"font-size:13px\">Simile a: {} – {} ({})</span></div>
+                        <form method=\"post\" action=\"/commesse/collega\">{nascosti}<input type=\"hidden\" name=\"master\" value=\"{}\"><button style=\"height:34px;font-size:13px\">Collega a {}</button></form>",
+                        h(&m.numero), h(&m.cliente), h(&m.luogo), h(&m.uuid), h(&m.numero)
+                    ),
+                    None => "</div>".to_string(),
+                };
+                format!(
+                    "<div style=\"background:#fff;border:1px solid #E3E8EE;border-radius:8px;padding:10px 12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center\">
+                    <div style=\"flex:1 1 280px;display:flex;flex-direction:column;gap:2px\"><span style=\"font-size:16px;font-weight:700\">{} ({})</span>
+                    <span class=\"grigio\">{} · {}</span>{simile}
+                    <form method=\"post\" action=\"/commesse/collega\" style=\"display:flex;gap:6px\">{nascosti}<select name=\"master\" aria-label=\"Collega a un'altra commessa\" style=\"height:34px\"><option value=\"\">Collega a…</option>{opzioni}</select><button class=\"btn-bianco\" style=\"height:34px;font-size:13px\">Collega</button></form>
+                    <form method=\"post\" action=\"/commesse/da_proposta\">{nascosti}<button class=\"btn-bianco\" style=\"height:34px;font-size:13px\">Crea commessa da questa</button></form></div>",
+                    h(&testo),
+                    h(&p.paese),
+                    h(&p.nome_utente),
+                    if p.trasferte == 1 { "1 trasferta".to_string() } else { format!("{} trasferte", p.trasferte) },
+                )
+            })
+            .collect();
+        format!(
+            "<div style=\"background:#FFF8EC;border:1px solid #E8C98F;border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:10px\">
+            <span style=\"font-size:18px;font-weight:700;color:#6B4200\">Commesse proposte dai tecnici ({})</span>
+            <span style=\"font-size:14px;color:#6B4200\">Create sul PC o sul telefono perché non c'era ancora quella del server. Collegale a quella giusta (le loro trasferte passano lì e prendono il nome del server), oppure crea la commessa da quella proposta.</span>{righe}</div>",
+            proposte.len()
+        )
+    };
+    let righe: String = master
+        .iter()
+        .map(|m| {
+            format!(
+                "<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td>{}</td><td class=\"grigio\">{}</td><td>{}</td>
+                <td><form method=\"post\" action=\"/commesse/attiva\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"attiva\" value=\"{}\"><button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form></td></tr>",
+                h(&m.numero),
+                h(&m.cliente),
+                h(&m.luogo),
+                h(&m.paese),
+                h(&a.uso_commessa(&m.uuid).unwrap_or_default()),
+                if m.attiva { "<span class=\"ok\">Attiva</span>" } else { "<span class=\"grigio\">Disattivata</span>" },
+                h(&m.uuid),
+                if m.attiva { "0" } else { "1" },
+                if m.attiva { "btn-bianco" } else { "btn-verde" },
+                if m.attiva { "Disattiva" } else { "Attiva" },
+            )
+        })
+        .collect();
+    let vuota = if master.is_empty() { "<p class=\"grigio\" style=\"padding:0 14px\">Nessuna commessa del server: premi «+ Nuova commessa» o crea quelle proposte dai tecnici.</p>" } else { "" };
+    let contenuto = format!(
+        "<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:12px\"><h1 style=\"flex:1 1 300px;margin:0\">Commesse</h1>
+        <a class=\"btn\" href=\"/commesse?nuova=1\">+ Nuova commessa</a></div>
+        <p class=\"grigio\" style=\"margin:0\">Le commesse valgono per tutti i tecnici. Sul PC e sul telefono si vedono solo quelle <b>attive</b>; il nome è sempre quello scritto qui e lì non si cambia. Attivare e disattivare si fa solo qui.</p>
+        {modulo_nuova}{riquadro_proposte}
+        <div class=\"carta\"><table><tr><th>Numero</th><th>Cliente / impianto</th><th>Località</th><th>Paese</th><th>Tecnici e trasferte</th><th>Stato</th><th></th></tr>{righe}</table>{vuota}</div>"
+    );
+    con_menu(a, r, "commesse", "Commesse", avviso, errore, &contenuto)
 }

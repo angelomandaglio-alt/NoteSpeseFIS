@@ -97,6 +97,21 @@ pub struct Commessa {
     pub paese: String,
     pub stato: StatoCommessa,
     pub note: String,
+    /// Commessa del server (master): uguale per tutti, il nome lo decide
+    /// l'ufficio e qui non si cambia. Falso = provvisoria (creata qui).
+    pub server: bool,
+}
+
+/// Numero «ripulito» di una commessa, per riconoscere le simili e non avere
+/// doppioni: «23018 - Shottonmill», «23018_Shottonmill», «23018 Shottonmill»
+/// → «23018». Lo stesso per server, PC e telefono.
+pub fn chiave_commessa(numero: &str) -> String {
+    numero
+        .trim()
+        .split(|c: char| !c.is_alphanumeric())
+        .find(|p| !p.is_empty())
+        .unwrap_or("")
+        .to_uppercase()
 }
 
 /// Trasferta = un viaggio di una persona = una nota spese.

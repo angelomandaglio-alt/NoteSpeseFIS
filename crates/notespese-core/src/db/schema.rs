@@ -269,6 +269,8 @@ impl Archivio {
             aggiungi_colonna(d, "veicoli", "modello_aci", "TEXT NOT NULL DEFAULT ''")?;
             // versione 8: etichetta dell'auto (Mia, Moglie, Muletto…)
             aggiungi_colonna(d, "veicoli", "tag", "TEXT NOT NULL DEFAULT ''")?;
+            // versione 12: commesse del server (master)
+            aggiungi_colonna(d, "commesse", "server", "INTEGER NOT NULL DEFAULT 0")?;
             d.batch(&format!("CREATE INDEX IF NOT EXISTS i_giustificativi_spesa ON giustificativi(spesa);
                 CREATE INDEX IF NOT EXISTS i_giustificativi_impronta ON giustificativi(impronta);
                 PRAGMA user_version = {VERSIONE_SCHEMA};"))

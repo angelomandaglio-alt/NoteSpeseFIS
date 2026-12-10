@@ -46,6 +46,10 @@ pub struct PaginaCommesse {
     nuova_voce: NuovaVoce,
     nuovo_codice: NuovoCodice,
     conferma_commessa: Option<Conferma>,
+    /// Commessa del server scelta per collegarci la provvisoria in modifica.
+    collega_a: String,
+    /// Conferma del collegamento: (provvisoria, commessa del server).
+    conferma_collega: Option<(Conferma, String)>,
     conferma_trasferta: Option<Conferma>,
     /// Ultima trasferta salvata o aperta (resta scelta anche a riquadro chiuso).
     ultima_trasferta: String,
@@ -112,7 +116,7 @@ impl PaginaCommesse {
                     ("Cliente", 240.0),
                     ("Luogo", 200.0),
                     ("Paese", 70.0),
-                    ("Stato", 90.0),
+                    ("Stato", 150.0),
                     ("Trasferte", 80.0),
                 ]);
                 let filtro = self.cerca.to_lowercase();
@@ -126,7 +130,8 @@ impl PaginaCommesse {
                         t.intestazione(ui);
                         let mut k = 0;
                         for c in &commesse {
-                            let cliente = nome(&clienti, &c.cliente);
+                            // sul PC il cliente è una voce; nelle commesse del server è già il nome
+                            let cliente = a.nome_cliente(c);
                             let testo = format!("{} {} {} {}", c.numero, cliente, c.luogo, c.paese)
                                 .to_lowercase();
                             if !filtro.is_empty() && !testo.contains(&filtro) {
@@ -136,7 +141,12 @@ impl PaginaCommesse {
                             t.riga(ui, k, sfondo, |ui| {
                                 // penna: apre il riquadro per modificare la commessa
                                 Tabella::cella(ui, t.w(0), |ui| {
-                                    if PulsanteModifica::mostra(ui, icone, "la commessa") {
+                                    if c.server {
+                                        // commessa del server: il nome lo decide l'ufficio
+                                        ui.label(RichText::new("server").small().weak()).on_hover_text(
+                                            "Commessa del server: uguale per tutti, si cambia solo dall'ufficio",
+                                        );
+                                    } else if PulsanteModifica::mostra(ui, icone, "la commessa") {
                                         self.scelta = c.uuid.clone();
                                         self.commessa = Some(c.clone());
                                         self.trasferta = None;
@@ -164,7 +174,12 @@ impl PaginaCommesse {
                                 Tabella::testo(ui, t.w(2), &cliente);
                                 Tabella::testo(ui, t.w(3), &c.luogo);
                                 Tabella::testo(ui, t.w(4), &c.paese);
-                                Tabella::testo(ui, t.w(5), c.stato.nome());
+                                let stato_testo = match (c.server, c.stato) {
+                                    (true, StatoCommessa::Aperta) => "Attiva".to_string(),
+                                    (true, _) => "Disattivata".to_string(),
+                                    (false, s) => format!("Provvisoria · {}", s.nome().to_lowercase()),
+                                };
+                                Tabella::testo(ui, t.w(5), &stato_testo);
                                 let n = a.trasferte(&c.uuid).map(|v| v.len()).unwrap_or(0);
                                 Tabella::testo(ui, t.w(6), &n.to_string());
                             });
@@ -224,6 +239,36 @@ impl PaginaCommesse {
                         ui.add(egui::TextEdit::singleline(&mut c.note).desired_width(260.0));
                         ui.end_row();
                     });
+                // provvisoria: si collega a una del server (le trasferte passano lì)
+                let del_server: Vec<Commessa> = a.commesse(false).unwrap_or_default().into_iter().filter(|m| m.server).collect();
+                if !c.uuid.is_empty() && !del_server.is_empty() {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Collega a una commessa del server");
+                        if self.collega_a.is_empty() {
+                            if let Some(m) = a.commessa_simile(&c.numero, &c.uuid).ok().flatten().filter(|m| m.server) {
+                                self.collega_a = m.uuid;
+                            }
+                        }
+                        let scelta = del_server.iter().find(|m| m.uuid == self.collega_a).map(|m| format!("{} – {}", m.numero, m.cliente)).unwrap_or_else(|| "scegli…".into());
+                        egui::ComboBox::from_id_salt("collega_commessa").selected_text(scelta).width(260.0).show_ui(ui, |ui| {
+                            for m in &del_server {
+                                ui.selectable_value(&mut self.collega_a, m.uuid.clone(), format!("{} – {} ({})", m.numero, m.cliente, m.luogo));
+                            }
+                        });
+                        let pronto = del_server.iter().any(|m| m.uuid == self.collega_a);
+                        if ui.add_enabled(pronto, egui::Button::new("Collega…")).on_hover_text("Le trasferte di questa commessa passano a quella del server, che dà il nome; questa sparisce").clicked() {
+                            let m = del_server.iter().find(|m| m.uuid == self.collega_a).cloned().unwrap_or_default();
+                            self.conferma_collega = Some((
+                                Conferma {
+                                    testo: format!("Collegare «{}» alla commessa del server {} – {}? Le sue trasferte passano lì e «{}» sparisce.", c.numero, m.numero, m.cliente, c.numero),
+                                    uuid: c.uuid.clone(),
+                                },
+                                m.uuid,
+                            ));
+                        }
+                    });
+                }
                 ui.horizontal(|ui| {
                     if icone
                         .pulsante(ui, Icona::Matita, "Salva commessa", true)
@@ -562,6 +607,22 @@ impl PaginaCommesse {
                     self.conferma_commessa = None;
                 }
                 Some(false) => self.conferma_commessa = None,
+                None => {}
+            }
+        }
+        if let Some((c, master)) = &self.conferma_collega {
+            match finestra_conferma(ctx, c) {
+                Some(true) => {
+                    let r = a.collega_commessa(&c.uuid, master);
+                    if let Some(n) = stato.esito(r, "Commessa collegata") {
+                        stato.ok(format!("Commessa collegata a quella del server: {n} trasferte spostate."));
+                        self.scelta = master.clone();
+                        self.commessa = None;
+                        self.collega_a.clear();
+                    }
+                    self.conferma_collega = None;
+                }
+                Some(false) => self.conferma_collega = None,
                 None => {}
             }
         }

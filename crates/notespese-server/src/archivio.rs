@@ -142,7 +142,9 @@ impl ArchivioServer {
         if !ha_nome {
             db.batch("ALTER TABLE dispositivi ADD COLUMN nome TEXT NOT NULL DEFAULT ''")?;
         }
-        Ok(ArchivioServer { db, percorso: Default::default() })
+        let a = ArchivioServer { db, percorso: Default::default() };
+        a.crea_tabella_commesse()?;
+        Ok(a)
     }
 
     /// Impostazione letta con una connessione qualsiasi (anche quella del backup).
@@ -496,6 +498,8 @@ impl ArchivioServer {
         }
         let u = Utente { uuid: notespese_core::id::nuovo(), nome: nome.to_string(), ruolo: ruolo.to_string() };
         self.db.exec("INSERT INTO utenti(uuid,nome,ruolo) VALUES(?1,?2,?3)", params![&u.uuid, &u.nome, &u.ruolo])?;
+        // le commesse del server arrivano anche a lui
+        self.commesse_a_utente(&u.uuid)?;
         Ok(u)
     }
 

@@ -10,6 +10,7 @@
 //! in Kotlin. Il ponte JNI è scritto a mano (tre funzioni della JVM), senza
 //! librerie in più.
 
+mod commesse;
 mod impostazioni;
 mod nota;
 mod percorsi;
@@ -142,6 +143,7 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
         altro => spese::esegui(ar, altro, a)
             .or_else(|| nota::esegui(ar, altro, a))
             .or_else(|| impostazioni::esegui(ar, altro, a))
+            .or_else(|| commesse::esegui(ar, altro, a))
             .or_else(|| percorsi::esegui(ar, altro, a))
             .unwrap_or_else(|| Err(format!("comando sconosciuto: {altro}"))),
     }

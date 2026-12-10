@@ -12,6 +12,7 @@
 
 mod archivio;
 mod backup;
+mod commesse;
 mod http;
 mod pagine;
 
@@ -214,6 +215,44 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         ("POST", "/utenti/nuovo") if ruolo == Ruolo::Amministratore => match a.nuovo_utente(&campo("nome"), &campo("ruolo")) {
             Ok(u) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(&format!("Utente {} creato.", u.nome)))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+        },
+        // commesse del server: Responsabili e Amministrazione
+        ("GET", "/commesse") if ruolo != Ruolo::Amministratore => {
+            Risposta::html(pagine::commesse(a, ruolo, &r.param("avviso"), &r.param("errore"), r.param("nuova") == "1"))
+        }
+        ("POST", "/commesse/nuova") if ruolo != Ruolo::Amministratore => {
+            match a.nuova_commessa(&campo("numero"), &campo("cliente"), &campo("luogo"), &campo("paese")) {
+                Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} creata e attiva: arriva ai PC e ai telefoni alla prossima sincronizzazione.", m.numero)))),
+                Err(e) => Risposta::vai(&format!("/commesse?nuova=1&errore={}", codifica_url(&e))),
+            }
+        }
+        ("POST", "/commesse/attiva") if ruolo != Ruolo::Amministratore => match a.attiva_commessa(&campo("id"), campo("attiva") == "1") {
+            Ok(m) => Risposta::vai(&format!(
+                "/commesse?avviso={}",
+                codifica_url(&if m.attiva {
+                    format!("Commessa {} attiva: compare sul PC e sul telefono alla prossima sincronizzazione.", m.numero)
+                } else {
+                    format!("Commessa {} disattivata: non si sceglie più per le trasferte nuove (quelle fatte restano).", m.numero)
+                })
+            )),
+            Err(e) => Risposta::vai(&format!("/commesse?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/commesse/collega") if ruolo != Ruolo::Amministratore => {
+            if campo("master").is_empty() {
+                Risposta::vai(&format!("/commesse?errore={}", codifica_url("scegli la commessa a cui collegarla")))
+            } else {
+                match a.collega_commessa(&campo("utente"), &campo("provvisoria"), &campo("master")) {
+                    Ok(n) => Risposta::vai(&format!(
+                        "/commesse?avviso={}",
+                        codifica_url(&format!("Commessa collegata: {n} trasferte passano a quella del server alla prossima sincronizzazione."))
+                    )),
+                    Err(e) => Risposta::vai(&format!("/commesse?errore={}", codifica_url(&e))),
+                }
+            }
+        }
+        ("POST", "/commesse/da_proposta") if ruolo != Ruolo::Amministratore => match a.commessa_da_proposta(&campo("utente"), &campo("provvisoria")) {
+            Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} creata dalla proposta e collegata.", m.numero)))),
+            Err(e) => Risposta::vai(&format!("/commesse?errore={}", codifica_url(&e))),
         },
         ("GET", "/server") if ruolo == Ruolo::Amministratore => Risposta::html(pagine::server(a, &r.param("avviso"), &r.param("errore"))),
         ("POST", "/server/backup") if ruolo == Ruolo::Amministratore => {
@@ -451,6 +490,45 @@ mod prove {
         notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
         let rimaste: Vec<String> = tel.tutte_le_trasferte(true).unwrap().into_iter().map(|(_, n)| n).collect();
         assert_eq!(rimaste, vec!["23018".to_string()]);
+        // commesse del server: il PC propone «23105_Deeside», l'ufficio crea la
+        // 23105 e collega; PC e telefono passano alla commessa del server
+        let mut prov = Commessa { numero: "23105_Deeside".into(), luogo: "Shotton".into(), paese: "GB".into(), ..Default::default() };
+        pc.salva_commessa(&mut prov).unwrap();
+        let mut tprov = Trasferta::nuova(&prov.uuid, "", notespese_core::data::Data::new(2026, 12, 9).unwrap(), "GB");
+        pc.salva_trasferta(&mut tprov).unwrap();
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        let pagina = get(porta, "/commesse", "responsabile").1;
+        assert!(pagina.contains("23105_Deeside") && pagina.contains("proposte dai tecnici"), "{pagina}");
+        assert!(get(porta, "/commesse", "amministratore").0 != 200, "le commesse le gestiscono Responsabili e Amministrazione");
+        post(porta, "/commesse/nuova", "responsabile", "numero=23105&cliente=Deeside&luogo=Shotton&paese=GB");
+        let doppia = post(porta, "/commesse/nuova", "responsabile", "numero=23105%20-%20Deeside&cliente=X");
+        assert!(doppia.1.contains("errore") || doppia.0 == 303, "{:?}", doppia.0);
+        let pagina = get(porta, "/commesse", "responsabile").1;
+        assert!(pagina.contains("Simile a: 23105"), "{pagina}");
+        assert_eq!(pagina.matches("action=\"/commesse/attiva\"").count(), 1, "niente doppioni sul numero ripulito");
+        // uuid della commessa del server, dal modulo «Attiva/Disattiva»
+        let i = pagina.find("action=\"/commesse/attiva\"").unwrap();
+        let j = pagina[i..].find("name=\"id\" value=\"").unwrap() + i + 17;
+        let master_uuid = pagina[j..j + pagina[j..].find('"').unwrap()].to_string();
+        struct M { uuid: String }
+        let m = [M { uuid: master_uuid }];
+        let utente = pc.utente().unwrap().unwrap().uuid;
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // le modifiche si confrontano al secondo
+        post(porta, "/commesse/collega", "amministrazione", &format!("utente={utente}&provvisoria={}&master={}", prov.uuid, m[0].uuid));
+        assert!(!get(porta, "/commesse", "responsabile").1.contains("23105_Deeside"));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert_eq!(pc.trasferta(&tprov.uuid).unwrap().unwrap().commessa, m[0].uuid);
+        let mc = pc.commesse(true).unwrap().into_iter().find(|c| c.uuid == m[0].uuid).unwrap();
+        assert!(mc.server && mc.cliente == "Deeside");
+        assert!(pc.commesse(true).unwrap().iter().all(|c| c.uuid != prov.uuid), "la provvisoria sparisce");
+        notespese_core::sincro::sincronizza(&percorso_tel, &url).unwrap();
+        assert_eq!(tel.trasferta(&tprov.uuid).unwrap().unwrap().commessa, m[0].uuid);
+        // disattivata: non si sceglie più per le trasferte nuove
+        post(porta, "/commesse/attiva", "responsabile", &format!("id={}&attiva=0", m[0].uuid));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        assert!(pc.commesse(false).unwrap().iter().all(|c| c.uuid != m[0].uuid));
         // un dispositivo bloccato non sincronizza
         post(porta, "/dispositivi/blocca", "amministratore", &format!("id={}&blocca=1", tel.dispositivo));
         assert!(notespese_core::sincro::sincronizza(&percorso_tel, &url).is_err());
