@@ -5,12 +5,17 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 
 /**
- * Rete locale per parlare con il server: quando il Wi-Fi non ha internet
- * (hotspot, rete del cliente), Android tende a mandare le app sui dati
- * mobili e il server non si raggiunge. Durante sincronizzazione, invio e
- * ricerca si usa il Wi-Fi; poi si torna come prima.
+ * Rete locale per parlare con il server. Le strade possibili:
+ *  - Wi-Fi (anche senza internet: Android manderebbe le app sui dati mobili,
+ *    quindi per un server sulla rete del Wi-Fi si usa il Wi-Fi);
+ *  - hotspot del telefono e cavo (Tethering USB): reti del telefono stesso,
+ *    che si raggiungono senza forzare niente.
+ * Il Wi-Fi si forza solo se il server è sulla sua rete; la ricerca prova
+ * prima tutte le reti, poi il Wi-Fi.
  */
 object ReteLocale {
     private var app: Context? = null
@@ -24,37 +29,67 @@ object ReteLocale {
         @Suppress("DEPRECATION")
         cm.allNetworks.firstOrNull { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
 
-    /** Indirizzi di broadcast del Wi-Fi (es. 192.168.1.255), per cercare il server. */
-    private fun broadcast(cm: ConnectivityManager, n: Network?): String {
-        val lp = n?.let { cm.getLinkProperties(it) } ?: return ""
+    private fun numero(ip: Inet4Address) = ip.address.fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xFF) }
+    private fun maschera(p: Int) = if (p <= 0) 0L else (0xFFFFFFFFL shl (32 - p)) and 0xFFFFFFFFL
+    private fun testo(v: Long) = "${(v shr 24) and 0xFF}.${(v shr 16) and 0xFF}.${(v shr 8) and 0xFF}.${v and 0xFF}"
+
+    /** Broadcast del Wi-Fi (es. 192.168.1.255). */
+    private fun broadcastWifi(cm: ConnectivityManager, n: Network?): List<String> {
+        val lp = n?.let { cm.getLinkProperties(it) } ?: return emptyList()
         return lp.linkAddresses.mapNotNull { la ->
             val ip = la.address as? Inet4Address ?: return@mapNotNull null
-            val p = la.prefixLength
-            val v = ip.address.fold(0L) { acc, b -> (acc shl 8) or (b.toLong() and 0xFF) }
-            val maschera = if (p == 0) 0L else (0xFFFFFFFFL shl (32 - p)) and 0xFFFFFFFFL
-            val b = (v and maschera) or (maschera.inv() and 0xFFFFFFFFL)
-            "${(b shr 24) and 0xFF}.${(b shr 16) and 0xFF}.${(b shr 8) and 0xFF}.${b and 0xFF}"
-        }.joinToString(",")
+            val m = maschera(la.prefixLength)
+            testo((numero(ip) and m) or (m.inv() and 0xFFFFFFFFL))
+        }
     }
 
-    /** Esegue `f` sul Wi-Fi (se c'è), poi torna come prima. */
-    fun <T> suWifi(f: () -> T): T {
-        val cm = cm() ?: return f()
-        val w = wifi(cm) ?: return f()
+    /** Broadcast di tutte le reti del telefono (Wi-Fi, hotspot, cavo). */
+    private fun broadcastTutte(): List<String> = runCatching {
+        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+            .flatMap { i -> i.interfaceAddresses.mapNotNull { a -> (a.address as? Inet4Address)?.let { a.broadcast?.hostAddress } } }
+    }.getOrDefault(emptyList())
+
+    /** Il server (indirizzo salvato) è sulla rete del Wi-Fi? */
+    private fun serverSulWifi(cm: ConnectivityManager, n: Network): Boolean {
+        val url = Nucleo.campi(Nucleo.eseguiDiretto("stato").getOrDefault(""))["server"].orEmpty()
+        val host = url.substringAfter("://").substringBefore('/').substringBefore(':')
+        val ip = runCatching { InetAddress.getByName(host) as? Inet4Address }.getOrNull() ?: return false
+        if (ip.isLoopbackAddress) return false
+        val lp = cm.getLinkProperties(n) ?: return false
+        return lp.linkAddresses.any { la ->
+            val mio = la.address as? Inet4Address ?: return@any false
+            val m = maschera(la.prefixLength)
+            (numero(mio) and m) == (numero(ip) and m)
+        }
+    }
+
+    private fun <T> legato(cm: ConnectivityManager, n: Network, f: () -> T): T {
         val prima = cm.boundNetworkForProcess
-        cm.bindProcessToNetwork(w)
+        cm.bindProcessToNetwork(n)
         try { return f() } finally { cm.bindProcessToNetwork(prima) }
     }
 
-    /** Comandi di rete: sul Wi-Fi (se c'è) e con i broadcast per la ricerca. */
+    /** Esegue `f` sul Wi-Fi se il server è lì, altrimenti senza forzare. */
+    fun <T> suWifi(f: () -> T): T {
+        val cm = cm() ?: return f()
+        val w = wifi(cm) ?: return f()
+        return if (serverSulWifi(cm, w)) legato(cm, w, f) else f()
+    }
+
+    /** Comandi di rete: sulla rete giusta e con i broadcast per la ricerca. */
     fun esegui(comando: String, argomenti: Array<out Pair<String, String>>, f: (Array<out Pair<String, String>>) -> Result<String>): Result<String> {
         val cm = cm()
         if (comando !in COMANDI || cm == null) return f(argomenti)
         val w = wifi(cm)
-        val tutti = arrayOf(*argomenti, "broadcast" to broadcast(cm, w))
-        if (w == null) return f(tutti)
-        val prima = cm.boundNetworkForProcess
-        cm.bindProcessToNetwork(w)
-        try { return f(tutti) } finally { cm.bindProcessToNetwork(prima) }
+        val tutte = (broadcastTutte() + broadcastWifi(cm, w)).distinct().joinToString(",")
+        val conTutte = arrayOf(*argomenti, "broadcast" to tutte)
+        if (comando == "cerca_server") {
+            // prima su tutte le reti (cavo, hotspot, Wi-Fi con internet), poi forzando il Wi-Fi
+            val r = f(conTutte)
+            if (r.isSuccess || w == null) return r
+            return legato(cm, w) { f(arrayOf(*argomenti, "broadcast" to broadcastWifi(cm, w).joinToString(","))) }
+        }
+        if (w == null || !serverSulWifi(cm, w)) return f(conTutte)
+        return legato(cm, w) { f(conTutte) }
     }
 }

@@ -19,6 +19,9 @@ object Nucleo {
     fun esegui(comando: String, vararg argomenti: Pair<String, String>): Result<String> =
         ReteLocale.esegui(comando, argomenti) { esegui0(comando, it) }
 
+    /** Senza passare dalla rete locale (per chiedere lo stato da ReteLocale). */
+    fun eseguiDiretto(comando: String, vararg argomenti: Pair<String, String>): Result<String> = esegui0(comando, argomenti)
+
     private fun esegui0(comando: String, argomenti: Array<out Pair<String, String>>): Result<String> {
         val corpo = argomenti.joinToString("&") { (k, v) -> "${codifica(k)}=${codifica(v)}" }
         val r = chiama(comando, corpo)
