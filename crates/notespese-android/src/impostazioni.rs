@@ -53,6 +53,22 @@ pub fn esegui(ar: &Archivio, comando: &str, a: &[(String, String)]) -> Option<Re
         "email_aggiungi" => aggiungi_email(ar, &campo(a, "email")),
         "whatsapp_aggiungi" => aggiungi_whatsapp(ar, &campo(a, "nome"), &campo(a, "numero")),
         "togli" => togli(ar, &campo(a, "tipo"), &campo(a, "valore")),
+        // festivi aziendali (patrono…), come Impostazioni › Festivi aziendali sul PC
+        "festivo_aggiungi" => {
+            let n = |k: &str| campo(a, k).trim().parse::<i64>().ok();
+            match (n("giorno"), n("mese")) {
+                (Some(g), Some(m)) => ar
+                    .nuovo_festivo(&notespese_core::calendario::FestivoAggiunto {
+                        mese: m as u32,
+                        giorno: g as u32,
+                        anno: if campo(a, "ogni_anno") == "1" { None } else { n("anno").map(|x| x as i32) },
+                        descrizione: campo(a, "descrizione"),
+                    })
+                    .map(|_| String::new()),
+                _ => Err("scegli il giorno".into()),
+            }
+        }
+        "festivo_togli" => ar.elimina_festivo(&campo(a, "uuid")).map(|_| String::new()),
         _ => return None,
     };
     Some(r)
@@ -135,6 +151,15 @@ fn impostazioni(ar: &Archivio) -> Result<String, String> {
     ])];
     for c in ar.carte()? {
         righe.push(modulo(&[("tipo", "carta".into()), ("valore", c.ultime4), ("nome", c.intestatario)]));
+    }
+    const MESI: [&str; 12] = ["gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre"];
+    for (uuid, f) in ar.festivi_aggiunti()? {
+        let mese = MESI.get((f.mese as usize).wrapping_sub(1)).copied().unwrap_or("?");
+        let quando = match f.anno {
+            Some(a) => format!("{} {mese} {a}", f.giorno),
+            None => format!("{} {mese} · ogni anno", f.giorno),
+        };
+        righe.push(modulo(&[("tipo", "festivo".into()), ("valore", uuid), ("nome", f.descrizione), ("quando", quando)]));
     }
     for e in elenco(ar, EMAIL)? {
         righe.push(modulo(&[("tipo", "email".into()), ("valore", e.clone()), ("nome", e)]));
@@ -235,5 +260,16 @@ mod prove {
         assert!(i.contains("%2B393331234567") || i.contains("+393331234567"), "{i}");
         esegui(&a, "togli", &[("tipo".into(), "email".into()), ("valore".into(), "ufficio@fis.it".into())]).unwrap().unwrap();
         assert!(!impostazioni(&a).unwrap().contains("fis.it"));
+
+        // festivi aziendali: il patrono ogni anno, sincronizzato col PC
+        let f = |v: &[(&str, &str)]| v.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect::<Vec<_>>();
+        esegui(&a, "festivo_aggiungi", &f(&[("giorno", "7"), ("mese", "12"), ("ogni_anno", "1"), ("descrizione", "Sant'Ambrogio")])).unwrap().unwrap();
+        assert!(esegui(&a, "festivo_aggiungi", &f(&[("giorno", "7"), ("mese", "12"), ("ogni_anno", "1"), ("descrizione", "doppio")])).unwrap().is_err());
+        let i = impostazioni(&a).unwrap();
+        assert!(i.contains("ogni%20anno") || i.contains("ogni+anno"), "{i}");
+        assert!(a.record_da_inviare().unwrap().0.iter().any(|r| r.tabella == "festivi"));
+        let uuid = a.festivi_aggiunti().unwrap()[0].0.clone();
+        esegui(&a, "festivo_togli", &f(&[("uuid", &uuid)])).unwrap().unwrap();
+        assert!(a.festivi_aggiunti().unwrap().is_empty());
     }
 }

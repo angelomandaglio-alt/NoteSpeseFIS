@@ -113,6 +113,11 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
     var email by remember { mutableStateOf("") }
     var nomeWa by remember { mutableStateOf("") }
     var numeroWa by remember { mutableStateOf("") }
+    // festivo nuovo: di base il patrono della sede (Sant'Ambrogio, 7 dicembre), come sul PC
+    var festaNome by remember { mutableStateOf("Sant'Ambrogio") }
+    var festaGiorno by remember { mutableStateOf(Triple(7, 12, java.util.Calendar.getInstance().get(java.util.Calendar.YEAR))) }
+    var festaOgniAnno by remember { mutableStateOf(true) }
+    val contesto = androidx.compose.ui.platform.LocalContext.current
     fun carica() {
         val r = Nucleo.esegui("impostazioni").getOrDefault("").lines().filter { it.isNotBlank() }.map { Nucleo.campi(it) }
         base = r.firstOrNull() ?: emptyMap(); voci = r.drop(1)
@@ -179,6 +184,40 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                     Row { Text("**** **** **** ${c["valore"].orEmpty()}", fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)); Text(c["nome"].orEmpty(), fontSize = 14.sp, color = Tema.grigio) }
                 }
                 Text("Dalla ricevuta del POS l'app capisce da sola se hai pagato con una di queste (carta aziendale) o con una tua (da rimborsare).", fontSize = 13.sp, color = Tema.grigio)
+            }
+
+            Titoletto("FESTIVI AZIENDALI")
+            Riquadro {
+                val elenco = voci.filter { it["tipo"] == "festivo" }
+                if (elenco.isEmpty()) Text("Nessun festivo in più.", fontSize = 15.sp, color = Tema.grigio)
+                elenco.forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(f["nome"].orEmpty(), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text(f["quando"].orEmpty(), fontSize = 14.sp, color = Tema.grigio)
+                        }
+                        IconButton(onClick = { esito(Nucleo.esegui("festivo_togli", "uuid" to f["valore"].orEmpty())) }) { Icon(Icons.Filled.Close, "Togli il festivo", tint = Tema.grigio) }
+                    }
+                }
+                OutlinedTextField(festaNome, { festaNome = it }, singleLine = true, label = { Text("Festa (es. Sant'Ambrogio)") }, modifier = Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val (g, m, a) = festaGiorno
+                    OutlinedButton(onClick = {
+                        android.app.DatePickerDialog(contesto, { _, aa, mm, gg -> festaGiorno = Triple(gg, mm + 1, aa) }, a, m - 1, g).show()
+                    }, modifier = Modifier.weight(1f)) {
+                        Text(if (festaOgniAnno) "%02d/%02d".format(g, m) else "%02d/%02d/%04d".format(g, m, a), fontSize = 16.sp, color = Tema.testo)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(festaOgniAnno, { festaOgniAnno = it })
+                        Text("Ogni anno", fontSize = 15.sp)
+                    }
+                }
+                OutlinedButton(onClick = {
+                    val (g, m, a) = festaGiorno
+                    esito(Nucleo.esegui("festivo_aggiungi", "giorno" to "$g", "mese" to "$m", "anno" to "$a",
+                        "ogni_anno" to if (festaOgniAnno) "1" else "0", "descrizione" to festaNome)) { festaNome = "" }
+                }, enabled = festaNome.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text("Aggiungi il festivo") }
+                Text("Giorni di festa in più rispetto a quelli nazionali (il patrono della sede, una chiusura aziendale): contano come festivi. Sono gli stessi del PC.", fontSize = 13.sp, color = Tema.grigio)
             }
 
             Titoletto("INVIO DELLA NOTA SPESE PER EMAIL")

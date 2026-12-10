@@ -22,8 +22,9 @@ use crate::sqlite::Value;
 
 /// Tabelle sincronizzate, nell'ordine in cui si applicano (prima quelle a
 /// cui le altre fanno riferimento).
-pub const TABELLE: [&str; 19] = [
+pub const TABELLE: [&str; 20] = [
     "persone",
+    "festivi",
     "categorie",
     "nature_intervento",
     "tipi_assenza",

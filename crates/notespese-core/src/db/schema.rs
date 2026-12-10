@@ -256,7 +256,16 @@ impl Archivio {
             "
         ));
         self.db.transaction(|d| {
+            let prima = d.value("PRAGMA user_version", &[])?.as_i64();
             d.batch(&sql)?;
+            // versione 13: i festivi aziendali si sincronizzano: quelli già
+            // scritti vanno inviati al server
+            if (1..13).contains(&prima) {
+                d.exec(
+                    "INSERT INTO registro_modifiche(tabella,chiave,operazione,quando) SELECT 'festivi',uuid,'modificato',modificato FROM festivi",
+                    &[],
+                )?;
+            }
             // versione 2: rotazione e nome dei giustificativi
             aggiungi_colonna(d, "giustificativi", "rotazione", "INTEGER NOT NULL DEFAULT 0")?;
             aggiungi_colonna(d, "giustificativi", "nome_originale", "TEXT NOT NULL DEFAULT ''")?;
