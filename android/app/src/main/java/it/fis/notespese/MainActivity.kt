@@ -1,5 +1,7 @@
 package it.fis.notespese
 
+import androidx.activity.enableEdgeToEdge
+
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -44,6 +46,11 @@ object Tema {
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        // barra in alto (ora, batteria) trasparente con le icone scure: si leggono sullo sfondo chiaro
+        enableEdgeToEdge(
+            statusBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         ReteLocale.inizia(this)
         // ANDROID_ID: fisso per questo telefono (anche dopo cancellazione dei dati):
