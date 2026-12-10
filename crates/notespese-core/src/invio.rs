@@ -478,6 +478,23 @@ pub fn stati_note(url: &str, utente: &str, dispositivo: &str) -> Result<Vec<Stat
     }
 }
 
+/// Versione dell'app dei telefoni pronta sul server: (versionCode, nome,
+/// indirizzo da cui scaricarla). versionCode 0 = nessuna app sul server.
+pub fn versione_app(url: &str, utente: &str, dispositivo: &str) -> Result<(i64, String, String), String> {
+    let corpo = format!("utente={}&dispositivo={}", codifica_url(utente), codifica_url(dispositivo));
+    match chiama(url, "POST", "/api/app/versione", &corpo)? {
+        (200, t) => {
+            let c = campi_modulo(t.trim());
+            let v = |k: &str| c.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone()).unwrap_or_default();
+            let scarica = format!("{}/api/app/scarica?{corpo}", url.trim().trim_end_matches('/'));
+            Ok((v("codice").parse().unwrap_or(0), v("nome"), scarica))
+        }
+        // server vecchio, senza questa funzione: nessuna app
+        (404, _) => Ok((0, String::new(), String::new())),
+        (_, errore) => Err(format!("il server non ha risposto: {}", errore.trim())),
+    }
+}
+
 #[cfg(test)]
 mod prove {
 

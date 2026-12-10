@@ -32,6 +32,7 @@
 extern crate libsqlite3_sys;
 
 pub mod aci;
+pub mod app_telefono;
 pub mod banca;
 pub mod calendario;
 pub mod cambi;

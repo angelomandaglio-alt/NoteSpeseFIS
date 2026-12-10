@@ -4,6 +4,12 @@
 
 /// File contenuti in un archivio zip: (nome, contenuto).
 pub fn apri_zip(dati: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    apri_zip_solo(dati, |_| true)
+}
+
+/// Come [`apri_zip`], ma estrae solo i file per cui `serve(nome)` è vero
+/// (es. il manifest di un APK, senza scompattare tutto il resto).
+pub fn apri_zip_solo(dati: &[u8], serve: impl Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
     let u16le = |i: usize| -> Option<usize> { Some(u16::from_le_bytes(dati.get(i..i + 2)?.try_into().ok()?) as usize) };
     let u32le = |i: usize| -> Option<usize> { Some(u32::from_le_bytes(dati.get(i..i + 4)?.try_into().ok()?) as usize) };
     // fine della directory centrale (cercata dal fondo)
@@ -29,6 +35,9 @@ pub fn apri_zip(dati: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
         // intestazione locale: i dati vengono dopo nome e campo extra
         let lnl = u16le(locale + 26).ok_or("file incompleto")?;
         let lel = u16le(locale + 28).ok_or("file incompleto")?;
+        if !serve(&nome) {
+            continue;
+        }
         let inizio = locale + 30 + lnl + lel;
         let grezzi = dati.get(inizio..inizio + compresso).ok_or("file incompleto")?;
         let contenuto = match metodo {

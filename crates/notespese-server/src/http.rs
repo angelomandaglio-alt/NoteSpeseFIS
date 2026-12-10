@@ -94,6 +94,15 @@ impl Risposta {
         }
     }
 
+    pub fn apk(dati: Vec<u8>) -> Risposta {
+        Risposta {
+            codice: 200,
+            tipo: "application/vnd.android.package-archive",
+            corpo: dati,
+            altre: vec![("Content-Disposition".into(), "attachment; filename=\"NoteSpeseFIS.apk\"".into())],
+        }
+    }
+
     /// Torna a un'altra pagina (dopo un modulo).
     pub fn vai(dove: &str) -> Risposta {
         Risposta { codice: 303, tipo: "text/plain", corpo: Vec::new(), altre: vec![("Location".into(), dove.to_string())] }

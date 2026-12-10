@@ -163,6 +163,15 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
                 Err(e) => Err(e),
             }
         }
+        // c'è una versione dell'app più nuova sul server?
+        "versione_app" => {
+            let url = ar.server_url()?;
+            let utente = ar.utente()?.map(|u| u.uuid).unwrap_or_default();
+            let dispositivo = ar.dispositivo.clone();
+            drop(g);
+            let (codice, nome, scarica) = notespese_core::invio::versione_app(&url, &utente, &dispositivo)?;
+            Ok(format!("codice={codice}&nome={}&scarica={}", enc(&nome), enc(&scarica)))
+        }
         // cerca il server sulla rete e, se lo trova, ne salva l'indirizzo
         "cerca_server" => {
             drop(g);

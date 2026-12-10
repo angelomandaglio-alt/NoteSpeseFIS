@@ -231,6 +231,7 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
     var esito by remember { mutableStateOf("") }
     var occupato by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val contesto = androidx.compose.ui.platform.LocalContext.current
     fun ricarica() { elenco = Nucleo.esegui("trasferte").map { leggiTrasferte(it) }.getOrDefault(emptyList()) }
     fun sincronizza() {
         occupato = true
@@ -239,6 +240,8 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
             occupato = false
             esito = Avvio.esito(r)
             ricarica()
+            // versione nuova dell'app sul server?
+            if (r.isSuccess) withContext(Dispatchers.IO) { Aggiornamento.controlla(contesto) }
         }
     }
     LaunchedEffect(Unit) {
@@ -265,6 +268,7 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
             }
         }
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
+            if (Aggiornamento.disponibile != null) item { AvvisoAggiornamento() }
             if (elenco.isEmpty()) item { Text("Nessuna trasferta: creane una con «+ Nuova trasferta», o arrivano dal PC con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
             items(elenco, key = { it.uuid }) { t ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

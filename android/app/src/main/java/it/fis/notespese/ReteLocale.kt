@@ -14,7 +14,7 @@ import java.net.Inet4Address
  */
 object ReteLocale {
     private var app: Context? = null
-    private val COMANDI = setOf("sincronizza", "invia_nota", "cerca_server", "attiva")
+    private val COMANDI = setOf("sincronizza", "invia_nota", "cerca_server", "attiva", "versione_app")
 
     fun inizia(c: Context) { app = c.applicationContext }
 
@@ -35,6 +35,15 @@ object ReteLocale {
             val b = (v and maschera) or (maschera.inv() and 0xFFFFFFFFL)
             "${(b shr 24) and 0xFF}.${(b shr 16) and 0xFF}.${(b shr 8) and 0xFF}.${b and 0xFF}"
         }.joinToString(",")
+    }
+
+    /** Esegue `f` sul Wi-Fi (se c'è), poi torna come prima. */
+    fun <T> suWifi(f: () -> T): T {
+        val cm = cm() ?: return f()
+        val w = wifi(cm) ?: return f()
+        val prima = cm.boundNetworkForProcess
+        cm.bindProcessToNetwork(w)
+        try { return f() } finally { cm.bindProcessToNetwork(prima) }
     }
 
     /** Comandi di rete: sul Wi-Fi (se c'è) e con i broadcast per la ricerca. */

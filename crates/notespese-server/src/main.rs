@@ -11,6 +11,7 @@
 //! con la ricerca UDP sulla porta 8079). Con `--solo-questo-pc` ascolta
 //! solo su 127.0.0.1.
 
+mod app;
 mod archivio;
 mod backup;
 mod commesse;
@@ -108,10 +109,29 @@ fn rispondi_alle_ricerche(porta: u16) {
 
 fn servi(a: &ArchivioServer, s: &mut TcpStream) {
     let risposta = match Richiesta::leggi(s) {
+        // l'app per i telefoni (decine di MB): si manda in un filo a parte,
+        // così intanto il server risponde agli altri
+        Ok(r) if r.percorso == "/api/app/scarica" => match apk_per(a, &r.param("utente"), &r.param("dispositivo")) {
+            Ok(apk) => {
+                let Ok(mut s2) = s.try_clone() else { return };
+                std::thread::spawn(move || {
+                    let _ = s2.set_write_timeout(Some(Duration::from_secs(120)));
+                    let _ = Risposta::apk(apk.dati.to_vec()).scrivi(&mut s2);
+                });
+                return;
+            }
+            Err(e) => Risposta::testo(403, &e),
+        },
         Ok(r) => instrada(a, &r),
         Err(e) => Risposta::testo(400, &e),
     };
     let _ = risposta.scrivi(s);
+}
+
+/// L'app per un dispositivo attivato (non bloccato).
+fn apk_per(a: &ArchivioServer, utente: &str, dispositivo: &str) -> Result<app::Apk, String> {
+    a.controlla_dispositivo(dispositivo, utente)?;
+    app::apk(&a.percorso)?.ok_or_else(|| "sul server non c'è l'app dei telefoni".to_string())
 }
 
 /// Una richiesta → la sua risposta.
@@ -135,6 +155,14 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         ("POST", "/api/attiva") => {
             return match a.attiva(&campo("codice"), &campo("dispositivo"), &campo("nome")) {
                 Ok(u) => Risposta::testo(200, &format!("{}\t{}", u.uuid, u.nome)),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
+        // versione dell'app dei telefoni che il server ha pronta
+        ("POST", "/api/app/versione") => {
+            return match a.controlla_dispositivo(&campo("dispositivo"), &campo("utente")).and_then(|_| app::apk(&a.percorso)) {
+                Ok(Some(x)) => Risposta::testo(200, &format!("codice={}&nome={}&byte={}", x.codice, codifica_url(&x.nome), x.dati.len())),
+                Ok(None) => Risposta::testo(200, "codice=0"),
                 Err(e) => Risposta::testo(403, &e),
             };
         }
@@ -284,6 +312,10 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
             }
         }
+        ("POST", "/server/app") if ruolo == Ruolo::Amministratore => match app::scarica_da_github(&a.percorso) {
+            Ok(x) => Risposta::vai(&format!("/server?avviso={}", codifica_url(&format!("App dei telefoni {} pronta: i telefoni la propongono alla prossima sincronizzazione.", x.nome)))),
+            Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+        },
         ("POST", "/server/seconda") if ruolo == Ruolo::Amministratore => match a.imposta("backup_seconda", campo("cartella").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Seconda cartella dei backup salvata."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
@@ -457,6 +489,9 @@ mod prove {
         }
         let pc = attiva("pc", "PC");
         let tel = attiva("telefono", "Telefono");
+        // app dei telefoni: sul server non c'è ancora → versione 0, niente download
+        assert_eq!(notespese_core::invio::versione_app(&url, &tel.utente().unwrap().unwrap().uuid, &tel.dispositivo).unwrap().0, 0);
+        assert!(notespese_core::invio::versione_app(&url, &tel.utente().unwrap().unwrap().uuid, "sconosciuto").is_err());
         // sul PC: trasferta, spesa con la foto
         let mut c = Commessa { numero: "23018".into(), ..Default::default() };
         pc.salva_commessa(&mut c).unwrap();

@@ -360,7 +360,7 @@ impl ArchivioServer {
 
     /// Il dispositivo può parlare con il server: attivato, non bloccato,
     /// dell'utente che dice di essere.
-    fn controlla_dispositivo(&self, dispositivo: &str, utente: &str) -> Result<(), String> {
+    pub fn controlla_dispositivo(&self, dispositivo: &str, utente: &str) -> Result<(), String> {
         match self.dispositivo(dispositivo)? {
             None => Err("questo PC non è attivato: chiedi il codice di attivazione all'amministratore".into()),
             Some(d) if d.bloccato => Err(notespese_core::invio::DISPOSITIVO_BLOCCATO.into()),

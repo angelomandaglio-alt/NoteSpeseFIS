@@ -524,6 +524,19 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
             format!("<tr><td>{}</td><td class=\"n\">{:.1} MB</td><td>{tipo}</td><td class=\"grigio\">{}</td></tr>", c.data.formato_it(), c.byte as f64 / 1_048_576.0, h(&c.percorso.display().to_string()))
         })
         .collect();
+    // app dei telefoni: versione pronta e «Scarica da GitHub»
+    let pronta = match crate::app::apk(&a.percorso) {
+        Ok(Some(x)) => format!("pronta la versione <b>{}</b> ({:.1} MB)", h(&x.nome), x.dati.len() as f64 / 1_048_576.0),
+        Ok(None) => "nessuna app ancora: scaricala da GitHub".into(),
+        Err(e) => format!("<span style=\"color:#9A5B00\">{}</span>", h(&e)),
+    };
+    let app = format!(
+        "<form class=\"azioni\" method=\"post\" action=\"/server/app\"><div style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\">
+        <span style=\"font-size:13px;font-weight:700\">App dei telefoni: {pronta}</span>
+        <span class=\"sotto\" style=\"font-size:13px\">I telefoni, quando sincronizzano, vedono se c'è una versione nuova e la scaricano da qui sulla rete locale. Si può anche copiare a mano NoteSpeseFIS.apk in {}</span></div>
+        <button class=\"btn-bianco\">Scarica l'ultima da GitHub</button></form>",
+        h(&crate::app::cartella(&a.percorso).display().to_string())
+    );
     let contenuto = format!(
         "<h1>Server e backup</h1>
         <div class=\"griglia\" style=\"grid-template-columns:repeat(2,minmax(0,1fr))\">
@@ -538,6 +551,7 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
         <form class=\"azioni\" method=\"post\" action=\"/server/indirizzo\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo per i telefoni (va nel QR di attivazione)</span>
         <input name=\"indirizzo\" value=\"{}\" placeholder=\"{}\"></label><button class=\"btn-bianco\">Salva</button>
         <span class=\"sotto\" style=\"font-size:13px\">Vuoto = l'indirizzo di questo PC, trovato da solo ({}).</span></form>
+        {app}
         <div class=\"carta\"><table><tr><th>Data</th><th class=\"n\">Dimensione</th><th>Tipo</th><th>File</th></tr>{righe}</table></div>",
         h(&a.percorso.display().to_string()),
         h(&ultimo),
