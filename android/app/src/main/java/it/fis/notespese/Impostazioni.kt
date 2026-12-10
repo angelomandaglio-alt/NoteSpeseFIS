@@ -151,7 +151,7 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
                         sincronizzo = false
-                        esitoSincro = r.fold({ "Sincronizzato: $it" }, { "Non sincronizzato: ${it.message}" })
+                        esitoSincro = Avvio.esito(r)
                         carica()
                     }
                 }, enabled = !sincronizzo, modifier = Modifier.fillMaxWidth()) { Text(if (sincronizzo) "Sincronizzazione in corso…" else "Sincronizza adesso", fontSize = 16.sp) }

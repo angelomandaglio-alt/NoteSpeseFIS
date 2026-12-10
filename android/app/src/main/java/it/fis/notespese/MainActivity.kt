@@ -55,7 +55,16 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Cose da fare una volta per apertura dell'app. */
-object Avvio { var sincronizzato = false }
+object Avvio {
+    var sincronizzato = false
+    /** ID del telefono se l'ufficio lo ha bloccato (dati già cancellati). */
+    var bloccato by mutableStateOf("")
+    /** Esito di una sincronizzazione: se è «bloccato» lo segna. */
+    fun esito(r: Result<String>): String = r.fold({ "Sincronizzato: $it" }, {
+        val m = it.message.orEmpty()
+        if (m.startsWith("bloccato:")) { bloccato = m.removePrefix("bloccato:"); "" } else "Non sincronizzato: $m"
+    })
+}
 
 /** Una trasferta come arriva dalla libreria comune. */
 data class Trasferta(
@@ -77,11 +86,31 @@ fun euro(cent: Long): String {
 @Composable
 fun App() {
     var stato by remember { mutableStateOf(Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())) }
-    if (stato["attivato"] == "1") {
+    if (Avvio.bloccato.isNotEmpty()) {
+        TelefonoBloccato(Avvio.bloccato) {
+            Avvio.bloccato = ""
+            stato = Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())
+        }
+    } else if (stato["attivato"] == "1") {
         Navigazione(nome = stato["nome"] ?: "")
     } else {
         Attivazione(serverIniziale = stato["server"] ?: "") {
             stato = Nucleo.esegui("stato").map { Nucleo.campi(it) }.getOrDefault(emptyMap())
+        }
+    }
+}
+
+/** L'ufficio ha bloccato il telefono: i dati sono già stati cancellati. */
+@Composable
+fun TelefonoBloccato(id: String, attivaDiNuovo: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically)) {
+        Text("Telefono bloccato", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Tema.testo)
+        Text("L'ufficio ha bloccato questo telefono (ID $id).", fontSize = 17.sp, color = Tema.testo)
+        Text("I dati dell'app sono stati cancellati da questo telefono; quelli già inviati sono al sicuro sul server.", fontSize = 17.sp, color = Tema.testo)
+        Text("Se lo hai ritrovato o hai un telefono nuovo, rifai l'attivazione in ufficio con un QR nuovo.", fontSize = 17.sp, color = Tema.grigio)
+        Button(onClick = attivaDiNuovo, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp)) {
+            Text("Attiva di nuovo", fontSize = 17.sp)
         }
     }
 }
@@ -203,7 +232,7 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
         scope.launch {
             val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
             occupato = false
-            esito = r.fold({ "Sincronizzato: $it" }, { "Non sincronizzato: ${it.message}" })
+            esito = Avvio.esito(r)
             ricarica()
         }
     }

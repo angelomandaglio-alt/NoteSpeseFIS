@@ -120,9 +120,23 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             let url = ar.server_url()?;
             let database = ap.database.clone();
             // la sincronizzazione apre una sua connessione: si lascia il lucchetto
+            let dispositivo = ar.dispositivo.clone();
             drop(g);
-            let e = notespese_core::sincro::sincronizza(&database, &url)?;
-            Ok(e.testo())
+            match notespese_core::sincro::sincronizza(&database, &url) {
+                Ok(e) => Ok(e.testo()),
+                // l'ufficio ha bloccato il telefono (perso, o attivato su uno
+                // nuovo): via i dati dal telefono, quelli inviati restano sul server
+                Err(e) if notespese_core::invio::dispositivo_bloccato(&e) => {
+                    let mut g = APERTO.lock().map_err(|_| "archivio bloccato".to_string())?;
+                    *g = None;
+                    let cartella = database.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+                    cancella_dati(&cartella)?;
+                    let archivio = Archivio::apri(&database)?;
+                    *g = Some(Aperto { archivio, database });
+                    Err(format!("bloccato:{}", id_breve(&dispositivo)))
+                }
+                Err(e) => Err(e),
+            }
         }
         // invio della nota spese al server (come «Invia al server» sul PC)
         "invia_nota" => {
@@ -147,6 +161,26 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             .or_else(|| percorsi::esegui(ar, altro, a))
             .unwrap_or_else(|| Err(format!("comando sconosciuto: {altro}"))),
     }
+}
+
+/// Cancella tutto quello che c'è nella cartella dei dati (database, foto).
+fn cancella_dati(cartella: &std::path::Path) -> Result<(), String> {
+    if cartella.as_os_str().is_empty() {
+        return Err("cartella dei dati sconosciuta".into());
+    }
+    for v in std::fs::read_dir(cartella).map_err(|e| e.to_string())?.flatten() {
+        let p = v.path();
+        let r = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+        r.map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// ID del dispositivo da leggere al telefono con l'ufficio (es. NS-7F3A-21C9).
+fn id_breve(uuid: &str) -> String {
+    let h: String = uuid.chars().filter(char::is_ascii_hexdigit).take(8).collect::<String>().to_uppercase();
+    if h.len() < 8 { return uuid.to_string(); }
+    format!("NS-{}-{}", &h[..4], &h[4..])
 }
 
 fn enc(t: &str) -> String {
@@ -219,5 +253,21 @@ mod prove {
         assert!(esegui("sincronizza", "").starts_with("errore"));
         assert!(esegui("boh", "").starts_with("errore\ncomando sconosciuto"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod prove_blocco {
+    #[test]
+    fn telefono_bloccato_cancella_i_dati() {
+        assert_eq!(super::id_breve("7f3a21c9-0000-4000-8000-000000000000"), "NS-7F3A-21C9");
+        let c = std::env::temp_dir().join(format!("ns-blocco-{}", std::process::id()));
+        std::fs::create_dir_all(c.join("foto")).unwrap();
+        std::fs::write(c.join("notespese.db"), b"x").unwrap();
+        std::fs::write(c.join("foto").join("a.jpg"), b"x").unwrap();
+        super::cancella_dati(&c).unwrap();
+        assert_eq!(std::fs::read_dir(&c).unwrap().count(), 0);
+        assert!(super::cancella_dati(std::path::Path::new("")).is_err());
+        std::fs::remove_dir_all(&c).unwrap();
     }
 }

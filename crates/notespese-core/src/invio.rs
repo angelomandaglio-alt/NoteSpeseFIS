@@ -91,6 +91,15 @@ pub struct StatoNota {
 // ----------------------------------------------------------------------
 
 /// Codifica URL di un testo (tutto tranne lettere, cifre e `-_.~`).
+/// Risposta del server a un dispositivo bloccato dall'ufficio (stesso testo
+/// sul server e sui dispositivi, così lo si riconosce).
+pub const DISPOSITIVO_BLOCCATO: &str = "dispositivo bloccato dall'amministratore";
+
+/// L'errore dice che l'ufficio ha bloccato questo dispositivo.
+pub fn dispositivo_bloccato(errore: &str) -> bool {
+    errore.contains(DISPOSITIVO_BLOCCATO)
+}
+
 pub fn codifica_url(t: &str) -> String {
     let mut o = String::with_capacity(t.len());
     for b in t.bytes() {

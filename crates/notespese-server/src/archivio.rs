@@ -363,7 +363,7 @@ impl ArchivioServer {
     fn controlla_dispositivo(&self, dispositivo: &str, utente: &str) -> Result<(), String> {
         match self.dispositivo(dispositivo)? {
             None => Err("questo PC non è attivato: chiedi il codice di attivazione all'amministratore".into()),
-            Some(d) if d.bloccato => Err("dispositivo bloccato dall'amministratore".into()),
+            Some(d) if d.bloccato => Err(notespese_core::invio::DISPOSITIVO_BLOCCATO.into()),
             Some(d) if d.utente != utente => Err("il dispositivo è di un altro utente".into()),
             Some(_) => Ok(()),
         }
@@ -667,7 +667,7 @@ mod prove {
         assert!(a.cambia_stato("t3", "Rimborsata", "Amm", "").is_err());
         // dispositivo bloccato: non invia e non riceve gli stati
         a.blocca("pc1", true).unwrap();
-        assert!(a.ricevi(&nota("t2")).is_err());
+        assert!(a.ricevi(&nota("t2")).is_err_and(|e| notespese_core::invio::dispositivo_bloccato(&e)));
         assert!(a.stati("u1", "pc1").is_err());
         // un altro utente non può usare quel PC né quella nota
         a.blocca("pc1", false).unwrap();
