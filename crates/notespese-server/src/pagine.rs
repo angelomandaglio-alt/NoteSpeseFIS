@@ -387,14 +387,24 @@ fn testo_dispositivo(d: &Dispositivo) -> String {
     format!(
         "{stato} · {} <b>{}</b><br><span class=\"grigio\">{}</span>
         <form method=\"post\" action=\"/dispositivi/blocca\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"blocca\" value=\"{}\">
-        <button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form>",
+        <button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form>{}",
         h(&d.tipo),
         h(&d.nome),
         h(&sync),
         h(&d.uuid),
         if d.bloccato { "0" } else { "1" },
         if d.bloccato { "btn-bianco" } else { "btn-rosso" },
-        if d.bloccato { "Sblocca" } else { "Blocca" }
+        if d.bloccato { "Sblocca" } else { "Blocca" },
+        // un dispositivo bloccato (perso, sostituito) si può togliere dall'elenco
+        if d.bloccato {
+            format!(
+                "<form method=\"post\" action=\"/dispositivi/togli\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+                <button class=\"btn-bianco\" style=\"height:32px;font-size:13px\">Togli dall'elenco</button></form>",
+                h(&d.uuid)
+            )
+        } else {
+            String::new()
+        }
     )
 }
 

@@ -31,6 +31,8 @@ struct Aperto {
 unsafe impl Send for Aperto {}
 
 static APERTO: Mutex<Option<Aperto>> = Mutex::new(None);
+/// Identificativo fisso del telefono (ANDROID_ID), dato all'apertura.
+static APPARECCHIO: Mutex<String> = Mutex::new(String::new());
 
 fn campo(campi: &[(String, String)], nome: &str) -> String {
     campi.iter().find(|(k, _)| k == nome).map(|(_, v)| v.clone()).unwrap_or_default()
@@ -50,7 +52,11 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
         let cartella = PathBuf::from(campo(a, "cartella"));
         std::fs::create_dir_all(&cartella).map_err(|e| e.to_string())?;
         let database = cartella.join("notespese.db");
+        if let Ok(mut x) = APPARECCHIO.lock() {
+            *x = campo(a, "apparecchio");
+        }
         let mut archivio = Archivio::apri(&database)?;
+        archivio.usa_apparecchio(&campo(a, "apparecchio"))?;
         if let Some(u) = archivio.utente()? {
             archivio.autore = u.uuid;
         }
@@ -131,7 +137,8 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
                     *g = None;
                     let cartella = database.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
                     cancella_dati(&cartella)?;
-                    let archivio = Archivio::apri(&database)?;
+                    let mut archivio = Archivio::apri(&database)?;
+                    archivio.usa_apparecchio(&APPARECCHIO.lock().map(|x| x.clone()).unwrap_or_default())?;
                     *g = Some(Aperto { archivio, database });
                     Err(format!("bloccato:{}", id_breve(&dispositivo)))
                 }

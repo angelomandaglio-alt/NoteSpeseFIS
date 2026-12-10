@@ -45,7 +45,11 @@ object Tema {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Nucleo.esegui("apri", "cartella" to filesDir.resolve("dati").absolutePath)
+        // ANDROID_ID: fisso per questo telefono (anche dopo cancellazione dei dati):
+        // riattivandolo resta un dispositivo solo sul server. Il MAC Android non lo dà più.
+        @android.annotation.SuppressLint("HardwareIds")
+        val apparecchio = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
+        Nucleo.esegui("apri", "cartella" to filesDir.resolve("dati").absolutePath, "apparecchio" to apparecchio)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Tema.blu, background = Tema.sfondo)) {
                 App()

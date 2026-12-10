@@ -30,6 +30,26 @@ fn casuali() -> [u8; 16] {
     out
 }
 
+/// UUID fisso di un apparecchio, ricavato dal suo identificativo di sistema
+/// (Android: ANDROID_ID; resta uguale anche se si cancellano i dati o si
+/// reinstalla l'app). Così lo stesso telefono riattivato resta un dispositivo
+/// solo sul server, invece di comparire due volte.
+pub fn da_apparecchio(identificativo: &str) -> String {
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&crate::impronta::sha256(format!("notespese:{}", identificativo.trim()).as_bytes())[..16]);
+    b[6] = (b[6] & 0x0f) | 0x50; // versione 5 (da nome)
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+#[test]
+fn stesso_apparecchio_stesso_id() {
+    assert_eq!(da_apparecchio("a1b2c3"), da_apparecchio(" a1b2c3 "));
+    assert_ne!(da_apparecchio("a1b2c3"), da_apparecchio("a1b2c4"));
+    assert!(valido(&da_apparecchio("a1b2c3")));
+}
+
 /// Nuovo UUID v4 come testo: `xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx`.
 pub fn nuovo() -> String {
     let mut b = casuali();

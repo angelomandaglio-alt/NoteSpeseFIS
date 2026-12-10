@@ -282,6 +282,10 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
+        ("POST", "/dispositivi/togli") if ruolo == Ruolo::Amministratore => match a.togli_dispositivo(&campo("id")) {
+            Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Dispositivo tolto: per usarlo di nuovo va riattivato con un codice."))),
+            Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+        },
         _ => Risposta::testo(404, "pagina non trovata"),
     }
 }
@@ -532,6 +536,11 @@ mod prove {
         // un dispositivo bloccato non sincronizza
         post(porta, "/dispositivi/blocca", "amministratore", &format!("id={}&blocca=1", tel.dispositivo));
         assert!(notespese_core::sincro::sincronizza(&percorso_tel, &url).is_err());
+        // bloccato: si toglie dall'elenco; un attivo no
+        post(porta, "/dispositivi/togli", "amministratore", &format!("id={}", pc.dispositivo));
+        assert!(get(porta, "/utenti", "amministratore").1.contains(&pc.dispositivo));
+        post(porta, "/dispositivi/togli", "amministratore", &format!("id={}", tel.dispositivo));
+        assert!(!get(porta, "/utenti", "amministratore").1.contains(&tel.dispositivo));
         drop((pc, tel));
         let _ = std::fs::remove_dir_all(&cartella);
     }

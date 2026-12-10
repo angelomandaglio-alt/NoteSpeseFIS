@@ -580,6 +580,15 @@ impl ArchivioServer {
             .collect())
     }
 
+    /// Toglie un dispositivo dall'elenco: solo se è bloccato.
+    pub fn togli_dispositivo(&self, dispositivo: &str) -> Result<(), String> {
+        match self.dispositivo(dispositivo)? {
+            Some(d) if d.bloccato => self.db.exec("DELETE FROM dispositivi WHERE uuid=?1", params![dispositivo]).map(|_| ()),
+            Some(_) => Err("prima bloccalo: si tolgono solo i dispositivi bloccati".into()),
+            None => Ok(()),
+        }
+    }
+
     pub fn blocca(&self, dispositivo: &str, blocca: bool) -> Result<(), String> {
         self.db.exec("UPDATE dispositivi SET bloccato=?2 WHERE uuid=?1", params![dispositivo, blocca])?;
         Ok(())

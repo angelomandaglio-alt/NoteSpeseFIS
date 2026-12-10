@@ -134,6 +134,21 @@ impl Archivio {
         Ok(a)
     }
 
+    /// Usa l'identificativo fisso dell'apparecchio (vedi `id::da_apparecchio`),
+    /// solo finché questo archivio non è attivato: un dispositivo già attivato
+    /// tiene il suo, se no il server non lo riconoscerebbe più.
+    pub fn usa_apparecchio(&mut self, identificativo: &str) -> Result<(), String> {
+        if identificativo.trim().is_empty() || self.utente_dal_server()? {
+            return Ok(());
+        }
+        let d = id::da_apparecchio(identificativo);
+        if d != self.dispositivo {
+            self.imposta("dispositivo", &d)?;
+            self.dispositivo = d;
+        }
+        Ok(())
+    }
+
     pub(crate) fn conta(&self, tabella: &str) -> Result<i64, String> {
         Ok(self
             .db
