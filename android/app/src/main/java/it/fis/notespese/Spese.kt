@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -398,6 +399,8 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding().imePadding()) {
         BarraIndietro(if (e.nuova) "Nuova spesa" else "Spesa", if (c["origine"] == "foto") "dati letti dalla foto: controllali" else "", indietro)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!e.modificabile) Text("Nota spese inviata (o trasferta chiusa): la spesa non si modifica e non si cancella. Se l'ufficio la respinge, torna modificabile.",
+                fontSize = 15.sp, color = Tema.testo, modifier = Modifier.fillMaxWidth().background(Color(0xFFE7F1FB), RoundedCornerShape(10.dp)).padding(12.dp))
             // ---- foto ----
             Text("Foto", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tema.grigio)
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -429,7 +432,11 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
             CampoScelta(e, "pagamento", "Pagamento", opzioni.pagamenti, ro) { e.metti("pagamento", it) }
             CampoTesto(e, "persone", "Persone", "1", KeyboardType.Number, ro)
             CampoTesto(e, "note", "Note", "", KeyboardType.Text, ro)
-            if (e.modificabile && !e.nuova) TextButton(onClick = { chiediElimina = true }) { Text("Cancella la spesa", color = Tema.avviso, fontSize = 16.sp) }
+            if (e.modificabile && !e.nuova) OutlinedButton(onClick = { chiediElimina = true }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
+                Icon(Icons.Filled.Delete, null, tint = Tema.grigio)
+                Spacer(Modifier.width(8.dp))
+                Text("Cancella la spesa", color = Tema.testo, fontSize = 16.sp)
+            }
         }
         Column(Modifier.fillMaxWidth().background(Color.White).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (e.errore.isNotEmpty()) Text(e.errore, color = Tema.avviso, fontSize = 15.sp)
