@@ -287,13 +287,21 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, imposta
         Row(
             Modifier.fillMaxWidth().clip14().background(Color.White)
                 .border(if (scelto) 2.dp else 1.dp, if (scelto) Tema.blu else Color(0xFFB9C0C8), RoundedCornerShape(14.dp))
-                .clickable(enabled = attiva) { modo = chiave }.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .clickable(enabled = attiva) { modo = chiave }.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            RadioButton(selected = scelto, onClick = { if (attiva) modo = chiave }, enabled = attiva)
-            Column(Modifier.weight(1f)) {
-                Text(titoloScelta, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = if (attiva) Tema.testo else Tema.grigio)
-                Text(sotto, fontSize = 14.sp, color = Tema.grigio)
+            // icona come nel prototipo: ufficio blu, email arancio, WhatsApp verde
+            val (icona, fondo, colore) = when (chiave) {
+                "ufficio" -> Triple(Icone.ufficio, Color(0xFFE7F1FB), Tema.blu)
+                "email" -> Triple(Icone.email, Color(0xFFFFF1E0), Color(0xFFB35C00))
+                else -> Triple(Icone.whatsapp, Color(0xFFE5F4E4), Color(0xFF1E7A3C))
+            }
+            Box(Modifier.size(48.dp).background(fondo, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                Icon(icona, null, tint = colore, modifier = Modifier.size(28.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(titoloScelta, fontSize = 19.sp, fontWeight = FontWeight.Medium, color = if (attiva) Tema.testo else Tema.grigio)
+                Text(sotto, fontSize = 15.sp, color = Tema.grigio)
             }
         }
     }
@@ -308,7 +316,7 @@ fun SchermataInvio(trasferta: String, titolo: String, fatto: () -> Unit, imposta
                     Text("Da rimborsare ${n["mie"].orEmpty()}", fontSize = 15.sp, color = Tema.blu, fontWeight = FontWeight.Bold)
                 }
             }
-            Text("Come la invio", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tema.grigio)
+            Text("Come la invio", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = GRIGIO_SCURO)
             Scelta("ufficio", "All'ufficio, con il programma",
                 if (ufficioPossibile) "Va al responsabile per l'approvazione, poi all'amministrazione." else n["perche"].orEmpty(), ufficioPossibile)
             Scelta("email", "Per email, come PDF", "Il PDF con i giustificativi, allegato a una mail. È una copia: non chiude la nota.")

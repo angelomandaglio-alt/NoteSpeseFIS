@@ -34,6 +34,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -135,12 +140,35 @@ data class Opzioni(val categorie: List<Pair<String, String>>, val valute: List<P
 }
 
 @Composable
-fun BarraIndietro(titolo: String, sotto: String = "", indietro: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Tema.blu).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = indietro) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Indietro", tint = Color.White) }
-        Column {
-            Text(titolo, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Medium)
-            if (sotto.isNotEmpty()) Text(sotto, color = Color(0xFFD6E4F5), fontSize = 15.sp)
+fun BarraIndietro(titolo: String, sotto: String = "", indietro: () -> Unit) = BarraApp(titolo, sotto, indietro)
+
+/** Menu dei tre puntini (uguale in tutte le pagine): va a una pagina principale. */
+object MenuApp { var vai: (Schermo) -> Unit = {} }
+
+/** Barra in alto come nel prototipo: indietro, titolo, sottotitolo, tre puntini. */
+@Composable
+fun BarraApp(titolo: String, sotto: String = "", indietro: (() -> Unit)? = null, testoIndietro: String = "") {
+    var aperto by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().background(Tema.blu).heightIn(min = 56.dp).padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (indietro != null) Row(
+            Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).clickable { indietro() }.padding(start = 4.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icone.indietro, if (testoIndietro.isEmpty()) "Indietro" else "Tutte le $testoIndietro".lowercase(), tint = Color.White, modifier = Modifier.size(24.dp))
+            if (testoIndietro.isNotEmpty()) Text(testoIndietro, color = Color.White, fontSize = 19.sp)
+        }
+        Column(Modifier.weight(1f).padding(start = 6.dp)) {
+            Text(titolo, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sotto.isNotEmpty()) Text(sotto, color = Color(0xFFD6E4F5), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Box {
+            IconButton(onClick = { aperto = true }, modifier = Modifier.size(48.dp)) { Icon(Icone.menu, "Menu", tint = Color.White, modifier = Modifier.size(24.dp)) }
+            DropdownMenu(expanded = aperto, onDismissRequest = { aperto = false }, modifier = Modifier.width(220.dp).background(Color.White)) {
+                listOf("Trasferte" to Schermo.Trasferte, "Rimborsi" to Schermo.Rimborsi, "Commesse" to Schermo.Commesse, "Impostazioni" to Schermo.Impostazioni).forEach { (n, s) ->
+                    DropdownMenuItem(text = { Text(n, fontSize = 20.sp, color = Tema.testo) }, onClick = { aperto = false; MenuApp.vai(s) }, modifier = Modifier.height(48.dp))
+                }
+            }
         }
     }
 }
@@ -157,7 +185,7 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
     var lettura by remember { mutableStateOf("") }
     var errore by remember { mutableStateOf("") }
     var qr by remember { mutableStateOf("") }
-    LaunchedEffect(uuid) { t = Nucleo.esegui("trasferta", "uuid" to uuid).map { Nucleo.campi(it) }.getOrDefault(emptyMap()) }
+    LaunchedEffect(uuid, Avvio.versioneDati) { t = Nucleo.esegui("trasferta", "uuid" to uuid).map { Nucleo.campi(it) }.getOrDefault(emptyMap()) }
 
     val scatta = rememberScatto(pronta = { f ->
         scope.launch {
@@ -186,15 +214,23 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
         }
     }
 
+    val titolo = "${t["commessa"].orEmpty()} - ${t["luogo"].orEmpty().ifBlank { t["paese"].orEmpty() }}"
+    val aperta = t["modificabile"] == "1"
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
-        BarraIndietro("${t["commessa"].orEmpty()} - ${t["luogo"].orEmpty().ifBlank { t["paese"].orEmpty() }}", "${t["dal"].orEmpty()} – ${t["al"].orEmpty().ifBlank { "in corso" }}", indietro)
+        BarraApp(titolo, "${breve(t["dal"].orEmpty())} – ${t["al"].orEmpty().ifBlank { "in corso" }.let { if (it == "in corso") it else breve(it) }}", indietro, testoIndietro = "Trasferte")
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Commessa ${t["commessa"].orEmpty()}", fontSize = 18.sp)
-                    Text("${t["spese"].orEmpty()} spese · ${t["totale"].orEmpty()}", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(buildAnnotatedString { append("Commessa "); withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(t["commessa"].orEmpty()) } },
+                            fontSize = 18.sp, color = GRIGIO_SCURO, modifier = Modifier.weight(1f))
+                        if (aperta) OutlinedButton(onClick = { vai(Schermo.NuovaTrasferta(uuid)) }, modifier = Modifier.height(36.dp), contentPadding = PaddingValues(horizontal = 12.dp),
+                            shape = RoundedCornerShape(10.dp), border = BorderStroke(1.dp, Tema.blu)) { Text("Modifica", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Tema.blu) }
+                    }
+                    Text(buildAnnotatedString { append("${t["spese"].orEmpty()} spese · "); withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Tema.testo)) { append(t["totale"].orEmpty()) } },
+                        fontSize = 17.sp, color = Tema.grigio)
                     if (t["stato"].orEmpty().isNotEmpty()) Text("Nota spese: ${t["stato"]}" + if (t["motivo"].isNullOrBlank()) "" else " – ${t["motivo"]}",
-                        fontSize = 15.sp, color = if (t["stato"] == "Respinta") Tema.avviso else Tema.blu)
+                        fontSize = 15.sp, color = if (t["stato"] == "Respinta") Tema.avviso else Color(0xFF1B3F66))
                 }
             }
             if (lettura.isNotEmpty()) {
@@ -204,54 +240,72 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
                 }
             }
             if (errore.isNotEmpty()) Text(errore, color = Tema.avviso, fontSize = 15.sp)
-            if (t["modificabile"] == "1") {
-                Button(onClick = { nuovoScontrino() }, enabled = lettura.isEmpty(), modifier = Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(16.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Nuovo scontrino", fontSize = 19.sp, fontWeight = FontWeight.Medium)
-                        Text("QR e foto", fontSize = 14.sp)
+            if (aperta) {
+                Button(onClick = { nuovoScontrino() }, enabled = lettura.isEmpty(), modifier = Modifier.fillMaxWidth().height(118.dp), shape = RoundedCornerShape(20.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icone.fotocamera, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                        Text("Nuovo scontrino", fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                        Text("QR e foto", fontSize = 14.sp, color = Color(0xFFD6E4F5))
                     }
                 }
-                OutlinedButton(
-                    onClick = {
-                        Nucleo.esegui("nuovo_percorso", "trasferta" to uuid)
-                            .onSuccess { vai(Schermo.Percorso(EditorPercorso(Nucleo.campi(it)))) }
-                            .onFailure { errore = it.message ?: "" }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
-                ) { Text("Percorso in auto", fontSize = 16.sp) }
                 OutlinedButton(
                     onClick = {
                         Nucleo.esegui("nuova_spesa", "trasferta" to uuid)
                             .onSuccess { vai(Schermo.Spesa(EditorSpesa(Nucleo.campi(it), emptyList(), true))) }
                             .onFailure { errore = it.message ?: "" }
                     },
-                    modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
-                ) { Text("Spesa senza scontrino", fontSize = 16.sp) }
+                    modifier = Modifier.fillMaxWidth().height(81.dp), shape = RoundedCornerShape(16.dp), border = BorderStroke(2.dp, Tema.blu),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                ) { Text("Spesa senza scontrino", fontSize = 22.sp, fontWeight = FontWeight.Medium, color = Tema.blu) }
+                OutlinedButton(
+                    onClick = {
+                        Nucleo.esegui("nuovo_percorso", "trasferta" to uuid)
+                            .onSuccess { vai(Schermo.Percorso(EditorPercorso(Nucleo.campi(it)))) }
+                            .onFailure { errore = it.message ?: "" }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(72.dp), shape = RoundedCornerShape(16.dp), border = BorderStroke(2.dp, Color(0xFF8E6FC0)),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+                ) {
+                    Icon(Icone.auto, null, tint = Color(0xFF5E3F96), modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Percorso in auto", fontSize = 21.sp, fontWeight = FontWeight.Medium, color = Color(0xFF5E3F96))
+                }
             } else if (t.isNotEmpty()) {
-                Text("Nota spese inviata o trasferta chiusa: le spese si possono solo guardare.", fontSize = 15.sp, color = Tema.grigio)
+                Text("Nota spese inviata o trasferta chiusa: le spese si possono solo guardare.", fontSize = 15.sp, color = Color(0xFF1B3F66))
             }
-            Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Elenco(uuid)) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Spese della trasferta (${t["spese"].orEmpty()})", fontSize = 17.sp, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
-                }
-                HorizontalDivider(color = Tema.sfondo)
-                Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Percorsi(uuid, t["modificabile"] == "1")) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Percorsi in auto (${t["percorsi"].orEmpty()})", fontSize = 17.sp, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
-                }
-                HorizontalDivider(color = Tema.sfondo)
-                Row(Modifier.fillMaxWidth().clickable { vai(Schermo.Nota(uuid, "${t["commessa"].orEmpty()} - ${t["luogo"].orEmpty().ifBlank { t["paese"].orEmpty() }}")) }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Nota spese", fontSize = 17.sp)
-                        Text(if (t["stato"].orEmpty().isEmpty()) "riepilogo, anteprima PDF, invio" else "sul server: ${t["stato"]}", fontSize = 14.sp, color = Tema.grigio)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Tema.grigio)
-                }
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                VoceElenco("Spese della trasferta (${t["spese"].orEmpty()})") { vai(Schermo.Elenco(uuid)) }
+                VoceElenco("Percorsi in auto (${t["percorsi"].orEmpty()})") { vai(Schermo.Percorsi(uuid, aperta)) }
+                VoceElenco("Nota spese") { vai(Schermo.Nota(uuid, titolo)) }
             }
         }
     }
 }
+
+/** Riga che porta a un'altra pagina (bordo grigio, freccia blu), come nel prototipo. */
+@Composable
+fun VoceElenco(testo: String, apri: () -> Unit) {
+    OutlinedButton(onClick = apri, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, Color(0xFFB9C0C8)), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 16.dp)) {
+        Text(testo, fontSize = 20.sp, color = Tema.testo, modifier = Modifier.weight(1f))
+        Icon(Icone.avanti, null, tint = Tema.blu, modifier = Modifier.size(22.dp))
+    }
+}
+
+/** 30/11/2026 → 30/11 */
+fun breve(d: String) = if (d.length >= 5) d.take(5) else d
+
+/** 30/11/2026 → «Lun 30/11» */
+fun giornoTitolo(d: String): String {
+    val p = d.split('/').mapNotNull { it.toIntOrNull() }
+    if (p.size != 3) return d
+    val c = java.util.Calendar.getInstance().apply { set(p[2], p[1] - 1, p[0]) }
+    val g = listOf("Dom", "Lun", "Mar", "Mer", "Gio", "Ven", "Sab")[c.get(java.util.Calendar.DAY_OF_WEEK) - 1]
+    return "$g %02d/%02d".format(p[0], p[1])
+}
+
+val GRIGIO_SCURO = Color(0xFF3D444D)
 
 // ----------------------------------------------------------------------
 // Elenco delle spese, per giorno
@@ -267,28 +321,28 @@ fun SchermataElenco(trasferta: String, vai: (Schermo) -> Unit, indietro: () -> U
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
         BarraIndietro("Spese della trasferta", "${righe.size} spese", indietro)
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
-            item { Text("Importi in blu: anticipati da te, da rimborsare.", fontSize = 14.sp, color = Tema.grigio) }
+            item { Text(buildAnnotatedString { append("Importi in "); withStyle(SpanStyle(color = Tema.blu, fontWeight = FontWeight.Bold)) { append("blu") }; append(": anticipati da te, da rimborsare.") }, fontSize = 15.sp, color = GRIGIO_SCURO) }
             if (errore.isNotEmpty()) item { Text(errore, color = Tema.avviso) }
             if (righe.isEmpty()) item { Text("Nessuna spesa ancora.", fontSize = 16.sp, color = Tema.grigio) }
             righe.groupBy { it["data"].orEmpty() }.forEach { (giorno, spese) ->
-                item(key = "g$giorno") { Text(giorno, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tema.grigio, modifier = Modifier.padding(top = 8.dp)) }
+                item(key = "g$giorno") { Text(giornoTitolo(giorno), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Tema.blu, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
                 items(spese, key = { it["uuid"].orEmpty() }) { r ->
-                    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = Color.White), modifier = Modifier.fillMaxWidth()) {
+                    Card(shape = RoundedCornerShape(12.dp), colors = CardDefaults.cardColors(containerColor = Color.White), elevation = CardDefaults.cardElevation(1.dp), modifier = Modifier.fillMaxWidth()) {
                         Row(
                             Modifier.fillMaxWidth().clickable {
                                 EditorSpesa.apri(r["uuid"].orEmpty()).onSuccess { vai(Schermo.Spesa(it)) }.onFailure { errore = it.message ?: "" }
-                            }.padding(14.dp),
+                            }.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(r["esercente"].orEmpty().ifBlank { "(senza nome)" }, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                                Text(r["esercente"].orEmpty().ifBlank { "(senza nome)" }, fontSize = 19.sp, fontWeight = FontWeight.Medium)
                                 val foto = r["foto"]?.toIntOrNull() ?: 0
-                                Text(listOf(r["ora"].orEmpty(), r["categoria"].orEmpty(), if (foto == 0) "senza foto" else if (foto == 1) "1 foto" else "$foto foto")
+                                Text(listOf(r["categoria"].orEmpty(), r["ora"].orEmpty().ifBlank { "--:--" }, if (foto == 0) "senza scontrino" else "$foto foto")
                                     .filter { it.isNotBlank() }.joinToString(" · "), fontSize = 14.sp, color = Tema.grigio)
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(r["importo"].orEmpty(), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = if (r["rimborso"] == "1") Tema.blu else Tema.testo)
-                                if (r["euro"].orEmpty().isNotEmpty()) Text(r["euro"].orEmpty(), fontSize = 14.sp, color = Tema.grigio)
+                                if (r["euro"].orEmpty().isNotEmpty()) Text(r["euro"].orEmpty(), fontSize = 14.sp, color = if (r["rimborso"] == "1") Tema.blu else Tema.grigio)
                             }
                         }
                     }
@@ -433,7 +487,7 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
             CampoTesto(e, "persone", "Persone", "1", KeyboardType.Number, ro)
             CampoTesto(e, "note", "Note", "", KeyboardType.Text, ro)
             if (e.modificabile && !e.nuova) OutlinedButton(onClick = { chiediElimina = true }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) {
-                Icon(Icons.Filled.Delete, null, tint = Tema.grigio)
+                Icon(Icone.cestino, null, tint = Tema.grigio, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text("Cancella la spesa", color = Tema.testo, fontSize = 16.sp)
             }
@@ -442,11 +496,12 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
             if (e.errore.isNotEmpty()) Text(e.errore, color = Tema.avviso, fontSize = 15.sp)
             if (e.modificabile) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (e.marche.isNotEmpty()) OutlinedButton(onClick = { e.marche = emptySet() }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(14.dp)) {
-                        Text("Controllati tutti", fontSize = 16.sp)
+                    if (e.marche.isNotEmpty()) OutlinedButton(onClick = { e.marche = emptySet() }, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(2.dp, ARANCIO), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFFFF1E0))) {
+                        Text("Controllati tutti", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8A3F00))
                     }
-                    Button(onClick = { salva() }, enabled = !occupato, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(14.dp)) {
-                        Text(if (occupato) "Attendi…" else "Salva", fontSize = 17.sp)
+                    Button(onClick = { salva() }, enabled = !occupato, modifier = Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(14.dp)) {
+                        Text(if (occupato) "Attendi…" else "Salva", fontSize = 22.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -457,13 +512,15 @@ fun SchermataSpesa(e: EditorSpesa, opzioni: Opzioni, vai: (Schermo) -> Unit, ind
 /** Etichetta del campo, con «dal QR» o «da controllare · ok». */
 @Composable
 private fun Etichetta(e: EditorSpesa, k: String, testo: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(testo, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Tema.testo)
+    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(testo, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = GRIGIO_SCURO, modifier = Modifier.weight(1f))
+        if (k in e.dalQr && k !in e.marche) Text("dal QR", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1E5E2E),
+            modifier = Modifier.background(Color(0xFFE5F4E4), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
         if (k in e.marche) {
-            Text(if (k == "data" && e.campi["origine"] != "foto") "oggi? controlla" else "da controllare", fontSize = 13.sp, color = ARANCIO, fontWeight = FontWeight.Bold)
-            TextButton(onClick = { e.marche = e.marche - k }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(30.dp)) { Text("ok") }
-        } else if (k in e.dalQr) {
-            Text("dal QR", fontSize = 13.sp, color = VERDE_QR, fontWeight = FontWeight.Bold)
+            Text(if (k == "data" && e.campi["origine"] != "foto") "oggi? controlla" else "da controllare", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color(0xFF8A3F00),
+                modifier = Modifier.background(Color(0xFFFFF1E0), RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp))
+            OutlinedButton(onClick = { e.marche = e.marche - k }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp), modifier = Modifier.height(32.dp),
+                shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, ARANCIO)) { Text("ok", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFF8A3F00)) }
         }
     }
 }
@@ -480,7 +537,7 @@ private fun CampoTesto(e: EditorSpesa, k: String, etichetta: String, suggeriment
         OutlinedTextField(
             value = e.campi[k].orEmpty(), onValueChange = { e.metti(k, it) }, readOnly = soloLettura, singleLine = k != "note",
             placeholder = { Text(suggerimento) }, keyboardOptions = KeyboardOptions(keyboardType = tastiera),
-            colors = bordo(e, k), modifier = Modifier.fillMaxWidth(), textStyle = LocalTextStyle.current.copy(fontSize = 17.sp),
+            colors = bordo(e, k), modifier = Modifier.fillMaxWidth(), textStyle = LocalTextStyle.current.copy(fontSize = 20.sp), shape = RoundedCornerShape(10.dp),
         )
         if (nota.isNotEmpty()) Text(nota, fontSize = 13.sp, color = Tema.grigio)
     }
@@ -501,9 +558,13 @@ private fun CampoData(e: EditorSpesa, k: String, etichetta: String, soloLettura:
                     datePicker.maxDate = System.currentTimeMillis()
                 }.show()
             },
-            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(6.dp),
+            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(horizontal = 14.dp),
             border = androidx.compose.foundation.BorderStroke(if (k in e.marche) 2.dp else 1.dp, if (k in e.marche) ARANCIO else Color(0xFFB9C0C8)),
-        ) { Text(e.campi[k].orEmpty().ifBlank { "scegli il giorno" }, fontSize = 17.sp, color = Tema.testo, modifier = Modifier.fillMaxWidth()) }
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White),
+        ) {
+            Text(e.campi[k].orEmpty().ifBlank { "scegli il giorno" }, fontSize = 22.sp, color = Tema.testo, modifier = Modifier.weight(1f))
+            Icon(Icone.calendario, "Scegli il giorno", tint = Tema.blu, modifier = Modifier.size(22.dp))
+        }
     }
 }
 
@@ -519,7 +580,7 @@ private fun CampoScelta(e: EditorSpesa, k: String, etichetta: String, scelte: Li
                 value = attuale, onValueChange = {}, readOnly = true, singleLine = true,
                 placeholder = { Text("scegli") },
                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = aperto) },
-                colors = bordo(e, k), textStyle = LocalTextStyle.current.copy(fontSize = 17.sp),
+                colors = bordo(e, k), textStyle = LocalTextStyle.current.copy(fontSize = 20.sp), shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
             )
             ExposedDropdownMenu(expanded = aperto, onDismissRequest = { aperto = false }) {

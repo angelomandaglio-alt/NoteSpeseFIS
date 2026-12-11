@@ -100,7 +100,9 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             for (t, numero) in ar.tutte_le_trasferte(true)? {
                 let spese = ar.spese(&t.uuid)?;
                 let (privato, carta) = ar.totali_spese(&t.uuid)?;
-                let luogo = ar.commesse(true)?.into_iter().find(|c| c.uuid == t.commessa).map(|c| c.luogo).unwrap_or_default();
+                let commessa = ar.commesse(true)?.into_iter().find(|c| c.uuid == t.commessa);
+                let luogo = commessa.as_ref().map(|c| c.luogo.clone()).unwrap_or_default();
+                let cliente = match &commessa { Some(c) => ar.nome_cliente(c), None => String::new() };
                 out.push_str(
                     &[
                         t.uuid.clone(),
@@ -113,6 +115,7 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
                         spese.len().to_string(),
                         (privato + carta).to_string(),
                         ar.stato_server(&t.uuid)?.map(|s| s.stato).unwrap_or_default(),
+                        cliente,
                     ]
                     .map(|x| x.replace(['\t', '\n'], " "))
                     .join("\t"),
