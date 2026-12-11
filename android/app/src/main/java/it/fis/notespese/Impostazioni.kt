@@ -106,7 +106,6 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
     var base by remember { mutableStateOf(emptyMap<String, String>()) }
     var voci by remember { mutableStateOf(emptyList<Map<String, String>>()) }
     var errore by remember { mutableStateOf("") }
-    var esitoSincro by remember { mutableStateOf("") }
     var sincronizzo by remember { mutableStateOf(false) }
     var cambiaServer by remember { mutableStateOf(false) }
     var server by remember { mutableStateOf("") }
@@ -164,13 +163,14 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
 
             Titoletto("SINCRONIZZAZIONE CON IL PC (attraverso il server)")
             Riquadro {
-                if (esitoSincro.isNotEmpty()) Text(esitoSincro, fontSize = 15.sp)
+                // lo stesso esito che si vede nell'elenco delle trasferte (l'ultima prova)
+                if (Avvio.esitoSincro.isNotEmpty()) Text(Avvio.esitoSincro, fontSize = 15.sp, color = if (Avvio.esitoSincro.startsWith("Non")) Tema.avviso else Tema.ok)
                 Button(onClick = {
                     sincronizzo = true
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
                         sincronizzo = false
-                        esitoSincro = Avvio.esito(r)
+                        Avvio.esitoSincro = Avvio.esito(r)
                         carica()
                     }
                 }, enabled = !sincronizzo, modifier = Modifier.fillMaxWidth()) { Text(if (sincronizzo) "Sincronizzazione in corso…" else "Sincronizza adesso", fontSize = 16.sp) }
