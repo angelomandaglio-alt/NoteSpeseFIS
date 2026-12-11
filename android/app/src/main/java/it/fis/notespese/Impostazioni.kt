@@ -157,7 +157,10 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
             }
 
             Titoletto("SPESE PAGATE CON GOOGLE WALLET")
-            SezioneWallet()
+            // Play Protect blocca le app installate a mano che leggono le notifiche:
+            // la funzione si accende quando l'app arriva da Google Play
+            Text("In arrivo: si attiva quando l'app si installerà da Google Play (aziendale). Installata a mano, Google Play Protect blocca le app che leggono le notifiche.",
+                fontSize = 15.sp, color = Tema.grigio, modifier = Modifier.fillMaxWidth().background(Color.White, RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 14.dp))
 
             Titoletto("SINCRONIZZAZIONE CON IL PC (attraverso il server)")
             Riquadro {

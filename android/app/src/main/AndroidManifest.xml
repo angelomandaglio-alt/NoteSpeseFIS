@@ -42,15 +42,8 @@
         <meta-data
             android:name="com.google.mlkit.vision.DEPENDENCIES"
             android:value="ocr" />
-        <!-- legge le notifiche di Google Wallet (pagamenti con la carta aziendale) -->
-        <service
-            android:name=".WalletAscolto"
-            android:exported="false"
-            android:label="Note Spese: pagamenti con Google Wallet"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
+        <!-- lettore delle notifiche di Google Wallet (WalletAscolto): tolto finché l'app
+             non si installa da Google Play, perché Play Protect blocca le app installate
+             a mano che chiedono di leggere le notifiche -->
     </application>
 </manifest>
