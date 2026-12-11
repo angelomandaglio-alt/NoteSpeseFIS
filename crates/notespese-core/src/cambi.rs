@@ -207,8 +207,8 @@ pub fn da_chiedere(valuta: &str, giorno: Data, origine: Option<&crate::db::Origi
     use crate::db::OrigineCambio;
     let altro_giorno = match origine {
         Some(OrigineCambio::Riferimento { giorno: g, .. }) => *g != giorno,
-        Some(OrigineCambio::Indicativo) | None => true,
-        Some(OrigineCambio::UltimoUsato) => false,
+        // senza cambio ufficiale (ultimo usato, indicativo): lo si scarica
+        Some(OrigineCambio::Indicativo) | Some(OrigineCambio::UltimoUsato) | None => true,
     };
     if altro_giorno { url_giorno(valuta, giorno) } else { None }
 }

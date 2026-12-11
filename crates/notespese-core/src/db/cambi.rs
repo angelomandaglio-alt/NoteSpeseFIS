@@ -47,18 +47,20 @@ impl Archivio {
         Ok(r.map(|r| (r[0].as_f64(), data(&r, 1), s(&r, 2))))
     }
 
-    /// Cambio da proporre per una spesa: l'ultimo usato per quella valuta,
-    /// altrimenti quello ufficiale del giorno, altrimenti quello indicativo.
+    /// Cambio da proporre per una spesa: quello ufficiale del giorno (scaricato),
+    /// altrimenti l'ultimo usato per quella valuta, altrimenti quello indicativo.
     /// `None` per l'euro.
     pub fn cambio_proposto(&self, valuta: &str, giorno: Data) -> Result<Option<(f64, OrigineCambio)>, String> {
         if valuta.trim().eq_ignore_ascii_case("EUR") {
             return Ok(None);
         }
-        if let Some(c) = self.ultimo_cambio(valuta)? {
-            return Ok(Some((c, OrigineCambio::UltimoUsato)));
-        }
+        // prima il cambio ufficiale scaricato (BCE, NBRB…) di quel giorno o del
+        // giorno lavorativo prima; l'ultimo usato solo se non c'è
         if let Some((c, g, f)) = self.cambio_riferimento(valuta, giorno)? {
             return Ok(Some((c, OrigineCambio::Riferimento { giorno: g, fonte: f })));
+        }
+        if let Some(c) = self.ultimo_cambio(valuta)? {
+            return Ok(Some((c, OrigineCambio::UltimoUsato)));
         }
         Ok(indicativo(valuta).map(|c| (c, OrigineCambio::Indicativo)))
     }
