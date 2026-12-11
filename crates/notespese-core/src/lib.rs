@@ -61,6 +61,7 @@ pub mod qr_scrittura;
 pub mod qr_fiscale;
 pub mod sincro;
 pub mod sqlite;
+pub mod wallet;
 pub mod xlsx;
 pub mod xlsx_lettura;
 

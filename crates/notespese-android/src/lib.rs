@@ -15,6 +15,7 @@ mod impostazioni;
 mod nota;
 mod percorsi;
 mod spese;
+mod wallet;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -207,6 +208,7 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             .or_else(|| impostazioni::esegui(ar, altro, a))
             .or_else(|| commesse::esegui(ar, altro, a))
             .or_else(|| percorsi::esegui(ar, altro, a))
+            .or_else(|| wallet::esegui(ar, altro, a))
             .unwrap_or_else(|| Err(format!("comando sconosciuto: {altro}"))),
     }
 }

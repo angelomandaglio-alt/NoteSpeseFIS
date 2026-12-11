@@ -24,7 +24,7 @@ fn modulo(campi: &[(&str, String)]) -> String {
 }
 
 /// Decimali della valuta (2 se sconosciuta).
-fn decimali(ar: &Archivio, valuta: &str) -> u32 {
+pub(crate) fn decimali(ar: &Archivio, valuta: &str) -> u32 {
     ar.valute().ok().and_then(|v| v.into_iter().find(|x| x.codice.eq_ignore_ascii_case(valuta)).map(|x| x.decimali)).unwrap_or(2)
 }
 
@@ -64,7 +64,7 @@ fn da_chiedere(ar: &Archivio, valuta: &str, giorno: Data) -> String {
 }
 
 /// Cambio proposto e da dove arriva (per la nota sotto il campo).
-fn cambio(ar: &Archivio, valuta: &str, giorno: Data) -> (String, String, bool) {
+pub(crate) fn cambio(ar: &Archivio, valuta: &str, giorno: Data) -> (String, String, bool) {
     if valuta.eq_ignore_ascii_case("EUR") {
         return ("1".into(), String::new(), false);
     }

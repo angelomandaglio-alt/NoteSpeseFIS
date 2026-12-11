@@ -78,6 +78,19 @@ impl Archivio {
                 notte_a INTEGER NOT NULL DEFAULT 360,
                 {META});
 
+            CREATE TABLE IF NOT EXISTS pagamenti_wallet (
+                uuid TEXT PRIMARY KEY,
+                quando TEXT NOT NULL DEFAULT '',
+                data TEXT NOT NULL DEFAULT '',
+                ora INTEGER NOT NULL DEFAULT 0,
+                esercente TEXT NOT NULL DEFAULT '',
+                importo INTEGER NOT NULL DEFAULT 0,
+                valuta TEXT NOT NULL DEFAULT 'EUR',
+                ultime4 TEXT NOT NULL DEFAULT '',
+                testo TEXT NOT NULL DEFAULT '',
+                stato TEXT NOT NULL DEFAULT 'attesa',
+                spesa TEXT NOT NULL DEFAULT '');
+
             CREATE TABLE IF NOT EXISTS carte (
                 uuid TEXT PRIMARY KEY,
                 persona TEXT NOT NULL DEFAULT '',

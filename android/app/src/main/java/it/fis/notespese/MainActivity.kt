@@ -48,6 +48,11 @@ object Tema {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra("da_assegnare", false)) Avvio.apriDaAssegnare = true
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // barra in alto (ora, batteria) trasparente con le icone scure: si leggono sullo sfondo chiaro
         enableEdgeToEdge(
@@ -55,12 +60,9 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        ReteLocale.inizia(this)
-        // ANDROID_ID: fisso per questo telefono (anche dopo cancellazione dei dati):
-        // riattivandolo resta un dispositivo solo sul server. Il MAC Android non lo dà più.
-        @android.annotation.SuppressLint("HardwareIds")
-        val apparecchio = android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
-        Nucleo.esegui("apri", "cartella" to filesDir.resolve("dati").absolutePath, "apparecchio" to apparecchio)
+        Nucleo.apri(this)
+        // aperta toccando la notifica «Da assegnare»
+        if (intent?.getBooleanExtra("da_assegnare", false) == true) Avvio.apriDaAssegnare = true
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Tema.blu, background = Tema.sfondo), typography = caratteri()) {
                 App()
@@ -85,6 +87,8 @@ fun caratteri(): androidx.compose.material3.Typography {
 /** Cose da fare una volta per apertura dell'app. */
 object Avvio {
     var sincronizzato = false
+    /** Aprire subito «Da assegnare» (dalla notifica). */
+    var apriDaAssegnare by mutableStateOf(false)
     var sincronizzando by mutableStateOf(false)
     var esitoSincro by mutableStateOf("")
     /** Cresce dopo ogni sincronizzazione: le pagine rileggono i dati. */
@@ -107,6 +111,14 @@ data class Trasferta(
     /** Nota spese inviata (e non respinta): non si modifica più. */
     val inviata get() = statoServer.isNotEmpty() && statoServer != "Respinta"
     val modificabile get() = !inviata && stato == "Aperta"
+    /** Il giorno (gg/mm/aaaa) è dentro la trasferta. */
+    fun contiene(giorno: String): Boolean {
+        fun g(d: String) = d.split('/').mapNotNull { it.toIntOrNull() }.let { if (it.size == 3) it[2] * 10000 + it[1] * 100 + it[0] else null }
+        val x = g(giorno) ?: return false
+        val da = g(dal) ?: return false
+        return da <= x && x <= (g(al) ?: Int.MAX_VALUE)
+    }
+
     /** Oggi è dentro la trasferta (dal… al, o in corso). */
     fun inCorsoOggi(): Boolean {
         fun g(d: String) = d.split('/').mapNotNull { it.toIntOrNull() }.let { if (it.size == 3) it[2] * 10000 + it[1] * 100 + it[0] else null }
@@ -173,6 +185,8 @@ fun Navigazione(nome: String) {
     val opzioni = remember { Opzioni.carica() }
     fun vai(s: Schermo) { pila.add(s) }
     MenuApp.vai = { d -> while (pila.size > 1) pila.removeAt(pila.size - 1); if (d != Schermo.Trasferte) pila.add(d) }
+    // dalla notifica «Da assegnare»
+    LaunchedEffect(Avvio.apriDaAssegnare) { if (Avvio.apriDaAssegnare) { Avvio.apriDaAssegnare = false; MenuApp.vai(Schermo.DaAssegnare) } }
     // la sincronizzazione all'apertura si fa anche se si parte dalla trasferta
     val contestoApp = LocalContext.current
     LaunchedEffect(Unit) { avvioUnaVolta(contestoApp) }
@@ -203,6 +217,7 @@ fun Navigazione(nome: String) {
             cancellata = { while (pila.size > 1) pila.removeAt(pila.size - 1) },
             indietro = ::indietro)
         Schermo.Impostazioni -> SchermataImpostazioni(::indietro)
+        Schermo.DaAssegnare -> SchermataDaAssegnare(::vai, ::indietro)
     }
 }
 
@@ -307,7 +322,11 @@ suspend fun avvioUnaVolta(c: android.content.Context) {
 @Composable
 fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit, apri: (String) -> Unit) {
     var elenco by remember { mutableStateOf(listOf<Trasferta>()) }
-    LaunchedEffect(Avvio.versioneDati) { elenco = Nucleo.esegui("trasferte").map { leggiTrasferte(it) }.getOrDefault(emptyList()) }
+    var daAssegnare by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Avvio.versioneDati) {
+        elenco = Nucleo.esegui("trasferte").map { leggiTrasferte(it) }.getOrDefault(emptyList())
+        daAssegnare = pagamentiDaAssegnare().size
+    }
     val aperte = elenco.filter { !it.inviata }
     val inviate = elenco.filter { it.inviata }
     val oggi = aperte.firstOrNull { it.inCorsoOggi() }?.uuid
@@ -315,6 +334,7 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
         BarraApp("Trasferte", "$nome · FIS Impianti")
         LazyColumn(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 16.dp)) {
             if (Aggiornamento.disponibile != null) item { AvvisoAggiornamento() }
+            if (daAssegnare > 0) item { RiquadroDaAssegnare(daAssegnare) { menu(Schermo.DaAssegnare) } }
             if (elenco.isEmpty()) item { Text(if (Avvio.sincronizzando) "Sincronizzo…" else "Nessuna trasferta: creane una con «+ Nuova trasferta», o arrivano dal PC con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
             listOf("APERTE" to aperte, "INVIATE" to inviate).forEach { (gruppo, lista) ->
                 if (lista.isNotEmpty()) item(key = gruppo) { Text(gruppo, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Tema.grigio, modifier = Modifier.padding(top = 6.dp)) }

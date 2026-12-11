@@ -156,6 +156,9 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                 }
             }
 
+            Titoletto("SPESE PAGATE CON GOOGLE WALLET")
+            SezioneWallet()
+
             Titoletto("SINCRONIZZAZIONE CON IL PC (attraverso il server)")
             Riquadro {
                 if (esitoSincro.isNotEmpty()) Text(esitoSincro, fontSize = 15.sp)

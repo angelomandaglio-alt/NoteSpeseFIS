@@ -65,6 +65,7 @@ sealed interface Schermo {
     data class Anteprima(val trasferta: String, val titolo: String, val file: String) : Schermo
     data class Invio(val trasferta: String, val titolo: String) : Schermo
     data object Rimborsi : Schermo
+    data object DaAssegnare : Schermo
     data class NuovaTrasferta(val uuid: String) : Schermo
     data object Commesse : Schermo
     data class Commessa(val uuid: String) : Schermo

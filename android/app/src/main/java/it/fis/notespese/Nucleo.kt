@@ -15,6 +15,20 @@ object Nucleo {
     @JvmStatic
     private external fun chiama(comando: String, argomenti: String): String
 
+    private var aperto = false
+
+    /** Apre l'archivio (dall'app o dal servizio che legge le notifiche), una volta. */
+    @Synchronized
+    fun apri(c: android.content.Context) {
+        if (aperto) return
+        ReteLocale.inizia(c)
+        // ANDROID_ID: fisso per questo telefono (anche dopo cancellazione dei dati):
+        // riattivandolo resta un dispositivo solo sul server. Il MAC Android non lo dà più.
+        @android.annotation.SuppressLint("HardwareIds")
+        val apparecchio = android.provider.Settings.Secure.getString(c.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
+        aperto = esegui("apri", "cartella" to c.filesDir.resolve("dati").absolutePath, "apparecchio" to apparecchio).isSuccess
+    }
+
     /** Esegue un comando: il contenuto della risposta, o un errore. */
     fun esegui(comando: String, vararg argomenti: Pair<String, String>): Result<String> =
         ReteLocale.esegui(comando, argomenti) { esegui0(comando, it) }

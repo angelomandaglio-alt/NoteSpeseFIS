@@ -64,9 +64,11 @@ mod sincro;
 mod spese;
 mod utente;
 mod voci;
+mod wallet;
+pub use wallet::PagamentoInAttesa;
 
 /// Versione dello schema (PRAGMA user_version).
-pub(crate) const VERSIONE_SCHEMA: i64 = 13;
+pub(crate) const VERSIONE_SCHEMA: i64 = 14;
 
 /// Colonne comuni a tutte le tabelle di dati.
 pub(crate) const META: &str = "creato TEXT NOT NULL DEFAULT '',
