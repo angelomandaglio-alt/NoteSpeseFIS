@@ -17,6 +17,7 @@ mod backup;
 mod commesse;
 mod http;
 mod pagine;
+mod ruoli;
 
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
@@ -26,6 +27,7 @@ use archivio::ArchivioServer;
 use http::{Richiesta, Risposta};
 use notespese_core::invio::{codifica_stati, codifica_url, NotaInviata};
 use pagine::Ruolo;
+use ruoli::Permesso;
 
 fn cartella_dati() -> PathBuf {
     match std::env::var_os("LOCALAPPDATA") {
@@ -198,8 +200,8 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             };
         }
         ("POST", "/entra") => {
-            return match Ruolo::da_codice(&campo("ruolo")) {
-                Some(ruolo) => Risposta::vai("/home").con_cookie("ruolo", ruolo.codice()),
+            return match Ruolo::da_codice(a, &campo("ruolo")) {
+                Some(ruolo) => Risposta::vai("/home").con_cookie("ruolo", &ruolo.codice()),
                 None => Risposta::vai("/"),
             };
         }
@@ -207,14 +209,16 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         _ => {}
     }
     // ---- pagine: serve l'accesso ----
-    let Some(ruolo) = r.cookie("ruolo").and_then(|c| Ruolo::da_codice(&c)) else {
-        return Risposta::html(pagine::accesso());
+    let Some(ruolo) = r.cookie("ruolo").and_then(|c| Ruolo::da_codice(a, &c)) else {
+        return Risposta::html(pagine::accesso(a));
     };
-    let chi = ruolo.nome();
+    let chi = ruolo.nome().to_string();
+    let chi = chi.as_str();
+    let puo = |p: Permesso| ruolo.puo(p);
     match (r.metodo.as_str(), r.percorso.as_str()) {
         ("GET", "/") => Risposta::vai("/home"),
-        ("GET", "/home") => Risposta::html(pagine::home(a, ruolo, &r.param("avviso"), &r.param("errore"))),
-        ("GET", "/nota") => match pagine::dettaglio(a, ruolo, &r.param("id"), &r.param("errore")) {
+        ("GET", "/home") => Risposta::html(pagine::home(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
+        ("GET", "/nota") => match pagine::dettaglio(a, ruolo.clone(), &r.param("id"), &r.param("errore")) {
             Some(p) => Risposta::html(p),
             None => Risposta::testo(404, "nota non trovata"),
         },
@@ -225,10 +229,11 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         ("POST", "/nota/azione") => {
             let id = campo("id");
             let azione = campo("azione");
-            let permesso = match ruolo {
-                Ruolo::Responsabile => ["Approvata", "Respinta"].contains(&azione.as_str()),
-                Ruolo::Amministrazione => ["Rimborsata", "Respinta"].contains(&azione.as_str()),
-                Ruolo::Amministratore => false,
+            let permesso = match azione.as_str() {
+                "Approvata" => puo(Permesso::NoteApprova),
+                "Rimborsata" => puo(Permesso::NoteRimborsa),
+                "Respinta" => puo(Permesso::NoteApprova) || puo(Permesso::NoteRimborsa),
+                _ => false,
             };
             if !permesso {
                 return Risposta::testo(403, "azione non permessa per questo ruolo");
@@ -248,11 +253,11 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/nota?id={}&errore={}", codifica_url(&id), codifica_url(&e))),
             }
         }
-        ("GET", "/archivio") => Risposta::html(pagine::archivio(a, ruolo, &r.param("filtro"))),
-        ("GET", "/utenti") if ruolo == Ruolo::Amministratore => {
-            Risposta::html(pagine::utenti(a, &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per"), &r.param("tipo")))
+        ("GET", "/archivio") if puo(Permesso::NoteVedi) => Risposta::html(pagine::archivio(a, ruolo.clone(), &r.param("filtro"))),
+        ("GET", "/utenti") if puo(Permesso::Utenti) => {
+            Risposta::html(pagine::utenti(a, ruolo.clone(), &r.param("modifica"), &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per"), &r.param("tipo")))
         }
-        ("POST", "/utenti/codice") if ruolo == Ruolo::Amministratore => {
+        ("POST", "/utenti/codice") if puo(Permesso::Utenti) => {
             let id = campo("id");
             let nome = a.utenti().unwrap_or_default().into_iter().find(|u| u.uuid == id).map(|u| u.nome).unwrap_or_default();
             let tipo = if campo("tipo") == "Telefono" { "Telefono" } else { "PC" };
@@ -261,27 +266,27 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
-        ("POST", "/utenti/nuovo") if ruolo == Ruolo::Amministratore => match a.nuovo_utente(&campo("nome"), &campo("ruolo")) {
+        ("POST", "/utenti/nuovo") if puo(Permesso::Utenti) => match a.nuovo_utente(&campo("nome"), &campo("ruolo")) {
             Ok(u) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(&format!("Utente {} creato.", u.nome)))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
         },
         // commesse del server: Responsabili e Amministrazione
-        ("GET", "/commesse") if ruolo != Ruolo::Amministratore => {
-            Risposta::html(pagine::commesse(a, ruolo, &r.param("avviso"), &r.param("errore"), r.param("nuova") == "1", &r.param("modifica")))
+        ("GET", "/commesse") if puo(Permesso::Commesse) || puo(Permesso::Proposte) => {
+            Risposta::html(pagine::commesse(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"), r.param("nuova") == "1", &r.param("modifica")))
         }
-        ("POST", "/commesse/modifica") if ruolo != Ruolo::Amministratore => {
+        ("POST", "/commesse/modifica") if puo(Permesso::Commesse) => {
             match a.modifica_commessa(&campo("id"), &campo("numero"), &campo("cliente"), &campo("luogo"), &campo("paese")) {
                 Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} salvata: i PC e i telefoni la aggiornano alla prossima sincronizzazione.", m.numero)))),
                 Err(e) => Risposta::vai(&format!("/commesse?modifica={}&errore={}", codifica_url(&campo("id")), codifica_url(&e))),
             }
         }
-        ("POST", "/commesse/nuova") if ruolo != Ruolo::Amministratore => {
+        ("POST", "/commesse/nuova") if puo(Permesso::Commesse) => {
             match a.nuova_commessa(&campo("numero"), &campo("cliente"), &campo("luogo"), &campo("paese")) {
                 Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} creata e attiva: arriva ai PC e ai telefoni alla prossima sincronizzazione.", m.numero)))),
                 Err(e) => Risposta::vai(&format!("/commesse?nuova=1&errore={}", codifica_url(&e))),
             }
         }
-        ("POST", "/commesse/attiva") if ruolo != Ruolo::Amministratore => match a.attiva_commessa(&campo("id"), campo("attiva") == "1") {
+        ("POST", "/commesse/attiva") if puo(Permesso::Commesse) => match a.attiva_commessa(&campo("id"), campo("attiva") == "1") {
             Ok(m) => Risposta::vai(&format!(
                 "/commesse?avviso={}",
                 codifica_url(&if m.attiva {
@@ -292,7 +297,7 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             )),
             Err(e) => Risposta::vai(&format!("/commesse?errore={}", codifica_url(&e))),
         },
-        ("POST", "/commesse/collega") if ruolo != Ruolo::Amministratore => {
+        ("POST", "/commesse/collega") if puo(Permesso::Proposte) => {
             if campo("master").is_empty() {
                 Risposta::vai(&format!("/commesse?errore={}", codifica_url("scegli la commessa a cui collegarla")))
             } else {
@@ -305,12 +310,12 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 }
             }
         }
-        ("POST", "/commesse/da_proposta") if ruolo != Ruolo::Amministratore => match a.commessa_da_proposta(&campo("utente"), &campo("provvisoria")) {
+        ("POST", "/commesse/da_proposta") if puo(Permesso::Proposte) => match a.commessa_da_proposta(&campo("utente"), &campo("provvisoria")) {
             Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} creata dalla proposta e collegata.", m.numero)))),
             Err(e) => Risposta::vai(&format!("/commesse?errore={}", codifica_url(&e))),
         },
-        ("GET", "/server") if ruolo == Ruolo::Amministratore => Risposta::html(pagine::server(a, &r.param("avviso"), &r.param("errore"))),
-        ("POST", "/server/backup") if ruolo == Ruolo::Amministratore => {
+        ("GET", "/server") if puo(Permesso::Server) => Risposta::html(pagine::server(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
+        ("POST", "/server/backup") if puo(Permesso::Server) => {
             let seconda = a.impostazione("backup_seconda").unwrap_or_default();
             let seconda = (!seconda.trim().is_empty()).then(|| PathBuf::from(seconda.trim()));
             match backup::fai(&a.db, &a.percorso, seconda.as_deref()) {
@@ -318,30 +323,70 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
             }
         }
-        ("POST", "/server/app") if ruolo == Ruolo::Amministratore => match app::scarica_da_github(&a.percorso) {
+        ("POST", "/server/app") if puo(Permesso::Server) => match app::scarica_da_github(&a.percorso) {
             Ok(x) => Risposta::vai(&format!("/server?avviso={}", codifica_url(&format!("App dei telefoni {} pronta: i telefoni la propongono alla prossima sincronizzazione.", x.nome)))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
         },
-        ("POST", "/server/seconda") if ruolo == Ruolo::Amministratore => match a.imposta("backup_seconda", campo("cartella").trim()) {
+        ("POST", "/server/seconda") if puo(Permesso::Server) => match a.imposta("backup_seconda", campo("cartella").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Seconda cartella dei backup salvata."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
         },
-        ("POST", "/server/indirizzo") if ruolo == Ruolo::Amministratore => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
+        ("POST", "/server/indirizzo") if puo(Permesso::Server) => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Indirizzo per i telefoni salvato."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
         },
-        ("POST", "/utenti/ruolo") if ruolo == Ruolo::Amministratore => match a.imposta_ruolo(&campo("id"), &campo("ruolo")) {
+        ("POST", "/utenti/ruolo") if puo(Permesso::Utenti) => match a.imposta_ruolo(&campo("id"), &campo("ruolo")) {
             Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Ruolo salvato."))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
         },
-        ("POST", "/dispositivi/blocca") if ruolo == Ruolo::Amministratore => {
+        ("POST", "/dispositivi/blocca") if puo(Permesso::Utenti) => {
             let blocca = campo("blocca") == "1";
             match a.blocca(&campo("id"), blocca) {
                 Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(if blocca { "Dispositivo bloccato." } else { "Dispositivo sbloccato." }))),
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
-        ("POST", "/dispositivi/togli") if ruolo == Ruolo::Amministratore => match a.togli_dispositivo(&campo("id")) {
+        ("POST", "/utenti/modifica") if puo(Permesso::Utenti) => {
+            let id = campo("id");
+            match a.modifica_utente(&id, &campo("nome"), &campo("email"), &campo("ruolo"), campo("attivo") == "1") {
+                Ok(u) => Risposta::vai(&format!(
+                    "/utenti?avviso={}",
+                    codifica_url(&if u.attivo { format!("Utente {} salvato.", u.nome) } else { format!("{} disattivato: PC e telefono bloccati, le note restano in archivio.", u.nome) })
+                )),
+                Err(e) => Risposta::vai(&format!("/utenti?modifica={}&errore={}", codifica_url(&id), codifica_url(&e))),
+            }
+        }
+        // ruoli e permessi (come in PERES)
+        ("GET", "/ruoli") if puo(Permesso::Ruoli) => Risposta::html(pagine::ruoli(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
+        ("POST", "/ruoli/salva") if puo(Permesso::Ruoli) => {
+            let mut t = ruoli::Permessi::new();
+            for nome in a.ruoli().unwrap_or_default() {
+                for p in Permesso::TUTTI {
+                    t.insert((nome.clone(), p), !campo(&format!("{nome}|{}", p.codice())).is_empty());
+                }
+            }
+            match a.salva_permessi(&t) {
+                Ok(()) => Risposta::vai(&format!("/ruoli?avviso={}", codifica_url("Permessi salvati: valgono da subito per tutti gli utenti."))),
+                Err(e) => Risposta::vai(&format!("/ruoli?errore={}", codifica_url(&e))),
+            }
+        }
+        ("POST", "/ruoli/predefiniti") if puo(Permesso::Ruoli) => match a.permessi_predefiniti() {
+            Ok(()) => Risposta::vai(&format!("/ruoli?avviso={}", codifica_url("Tornati i permessi di partenza (i ruoli aggiunti restano, senza permessi)."))),
+            Err(e) => Risposta::vai(&format!("/ruoli?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/ruoli/aggiungi") if puo(Permesso::Ruoli) => match a.aggiungi_ruolo(&campo("nome")) {
+            Ok(n) => Risposta::vai(&format!("/ruoli?avviso={}", codifica_url(&format!("Ruolo «{n}» aggiunto: spunta qui sotto cosa può fare e salva.")))),
+            Err(e) => Risposta::vai(&format!("/ruoli?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/ruoli/togli") if puo(Permesso::Ruoli) => match a.togli_ruolo(&campo("nome")) {
+            Ok(()) => Risposta::vai("/ruoli"),
+            Err(e) => Risposta::vai(&format!("/ruoli?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/ruoli/sposta") if puo(Permesso::Ruoli) => match a.sposta_ruolo(&campo("nome"), campo("verso") == "su") {
+            Ok(()) => Risposta::vai("/ruoli"),
+            Err(e) => Risposta::vai(&format!("/ruoli?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/dispositivi/togli") if puo(Permesso::Utenti) => match a.togli_dispositivo(&campo("id")) {
             Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Dispositivo tolto: per usarlo di nuovo va riattivato con un codice."))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
         },
@@ -620,6 +665,23 @@ mod prove {
         assert!(get(porta, "/utenti", "amministratore").1.contains(&pc.dispositivo));
         post(porta, "/dispositivi/togli", "amministratore", &format!("id={}", tel.dispositivo));
         assert!(!get(porta, "/utenti", "amministratore").1.contains(&tel.dispositivo));
+        // ruoli: solo chi ha il permesso Ruoli; un ruolo nuovo entra con i suoi permessi
+        assert_eq!(get(porta, "/ruoli", "amministratore").0, 200);
+        assert!(get(porta, "/ruoli", "responsabile").0 != 200);
+        post(porta, "/ruoli/aggiungi", "amministratore", "nome=Capo+cantiere");
+        assert!(get(porta, "/", "Capo%20cantiere").1.contains("Accesso"), "senza permessi non entra");
+        let mut corpo: Vec<String> = Vec::new();
+        for (r, p) in [("Responsabile", "note_vedi"), ("Responsabile", "note_approva"), ("Amministrazione", "note_vedi"), ("Amministrazione", "note_rimborsa"), ("Amministratore", "server"), ("Capo cantiere", "note_vedi")] {
+            corpo.push(format!("{}={}", codifica_url(&format!("{r}|{p}")), "1"));
+        }
+        post(porta, "/ruoli/salva", "amministratore", &corpo.join("&"));
+        assert_eq!(get(porta, "/archivio", "Capo%20cantiere").0, 200);
+        assert!(get(porta, "/commesse", "responsabile").0 != 200, "tolto il permesso Commesse");
+        assert_eq!(get(porta, "/utenti", "amministratore").0, 200, "Utenti resta sempre all'Amministratore");
+        // utente disattivato: i suoi dispositivi si bloccano
+        post(porta, "/utenti/modifica", "amministratore", &format!("id={utente}&nome=Angelo+Mandaglio&email=angelo%40fis.it&ruolo=Tecnico"));
+        assert!(notespese_core::sincro::sincronizza(&percorso_pc, &url).is_err());
+        assert!(get(porta, "/utenti", "amministratore").1.contains("Disattivato"));
         drop((pc, tel));
         let _ = std::fs::remove_dir_all(&cartella);
     }

@@ -26,8 +26,11 @@ pub struct Nota {
 pub struct Utente {
     pub uuid: String,
     pub nome: String,
-    /// Tecnico, Responsabile, Amministrazione, Amministratore.
+    /// Tecnico, Responsabile, Amministrazione, Amministratore o un ruolo aggiunto.
     pub ruolo: String,
+    pub email: String,
+    /// Spento = ha lasciato l'azienda: non entra e i suoi dispositivi sono bloccati.
+    pub attivo: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -142,8 +145,16 @@ impl ArchivioServer {
         if !ha_nome {
             db.batch("ALTER TABLE dispositivi ADD COLUMN nome TEXT NOT NULL DEFAULT ''")?;
         }
+        let colonne_utenti: Vec<String> = db.query("PRAGMA table_info(utenti)", &[])?.iter().map(|r| r[1].as_string()).collect();
+        if !colonne_utenti.iter().any(|c| c == "email") {
+            db.batch("ALTER TABLE utenti ADD COLUMN email TEXT NOT NULL DEFAULT ''")?;
+        }
+        if !colonne_utenti.iter().any(|c| c == "attivo") {
+            db.batch("ALTER TABLE utenti ADD COLUMN attivo INTEGER NOT NULL DEFAULT 1")?;
+        }
         let a = ArchivioServer { db, percorso: Default::default() };
         a.crea_tabella_commesse()?;
+        a.crea_tabelle_ruoli()?;
         a.ripara_clienti()?;
         Ok(a)
     }
@@ -483,9 +494,9 @@ impl ArchivioServer {
     pub fn utenti(&self) -> Result<Vec<Utente>, String> {
         Ok(self
             .db
-            .query("SELECT uuid,nome,ruolo FROM utenti ORDER BY nome", &[])?
+            .query("SELECT uuid,nome,ruolo,email,attivo FROM utenti ORDER BY attivo DESC, nome", &[])?
             .iter()
-            .map(|r| Utente { uuid: s(r, 0), nome: s(r, 1), ruolo: s(r, 2) })
+            .map(|r| Utente { uuid: s(r, 0), nome: s(r, 1), ruolo: s(r, 2), email: s(r, 3), attivo: r[4].as_i64() != 0 })
             .collect())
     }
 
@@ -497,7 +508,11 @@ impl ArchivioServer {
         if self.utenti()?.iter().any(|u| u.nome.eq_ignore_ascii_case(nome)) {
             return Err(format!("c'è già un utente «{nome}»"));
         }
-        let u = Utente { uuid: notespese_core::id::nuovo(), nome: nome.to_string(), ruolo: ruolo.to_string() };
+        let ruolo = if ruolo.trim().is_empty() { "Tecnico" } else { ruolo.trim() };
+        if !self.ruoli()?.iter().any(|r| r == ruolo) {
+            return Err(format!("il ruolo «{ruolo}» non c'è (pagina Ruoli)"));
+        }
+        let u = Utente { uuid: notespese_core::id::nuovo(), nome: nome.to_string(), ruolo: ruolo.to_string(), email: String::new(), attivo: true };
         self.db.exec("INSERT INTO utenti(uuid,nome,ruolo) VALUES(?1,?2,?3)", params![&u.uuid, &u.nome, &u.ruolo])?;
         // le commesse del server arrivano anche a lui
         self.commesse_a_utente(&u.uuid)?;
@@ -505,8 +520,46 @@ impl ArchivioServer {
     }
 
     pub fn imposta_ruolo(&self, utente: &str, ruolo: &str) -> Result<(), String> {
+        if !self.ruoli()?.iter().any(|r| r == ruolo) {
+            return Err(format!("il ruolo «{ruolo}» non c'è (pagina Ruoli)"));
+        }
         self.db.exec("UPDATE utenti SET ruolo=?2 WHERE uuid=?1", params![utente, ruolo])?;
         Ok(())
+    }
+
+    /// Nome, email, ruolo e se è attivo. Disattivato (ha lasciato l'azienda):
+    /// tutti i suoi PC e telefoni si bloccano; le note restano in archivio.
+    pub fn modifica_utente(&self, utente: &str, nome: &str, email: &str, ruolo: &str, attivo: bool) -> Result<Utente, String> {
+        let nome = nome.split_whitespace().collect::<Vec<_>>().join(" ");
+        if nome.is_empty() {
+            return Err("scrivi nome e cognome".into());
+        }
+        let tutti = self.utenti()?;
+        let prima = tutti.iter().find(|u| u.uuid == utente).ok_or("utente non trovato")?.clone();
+        if tutti.iter().any(|u| u.uuid != utente && u.nome.eq_ignore_ascii_case(&nome)) {
+            return Err(format!("c'è già un utente «{nome}»"));
+        }
+        let email = email.trim();
+        if !email.is_empty() && (!email.contains('@') || email.contains(' ')) {
+            return Err(format!("l'email «{email}» non è valida"));
+        }
+        if !self.ruoli()?.iter().any(|r| r == ruolo) {
+            return Err(format!("il ruolo «{ruolo}» non c'è (pagina Ruoli)"));
+        }
+        // l'ultimo amministratore attivo non si toglie: resterebbero tutti fuori
+        let era_admin = prima.attivo && prima.ruolo == "Amministratore";
+        let resta_admin = attivo && ruolo == "Amministratore";
+        if era_admin && !resta_admin && !tutti.iter().any(|u| u.uuid != utente && u.attivo && u.ruolo == "Amministratore") {
+            return Err("è l'unico Amministratore attivo: prima dai il ruolo a qualcun altro".into());
+        }
+        self.db.transaction(|d| {
+            d.exec("UPDATE utenti SET nome=?2, email=?3, ruolo=?4, attivo=?5 WHERE uuid=?1", params![utente, nome.as_str(), email, ruolo, attivo])?;
+            if !attivo {
+                d.exec("UPDATE dispositivi SET bloccato=1 WHERE utente=?1", params![utente])?;
+            }
+            Ok(())
+        })?;
+        Ok(Utente { uuid: utente.to_string(), nome, ruolo: ruolo.to_string(), email: email.to_string(), attivo })
     }
 
     fn dispositivo_da_riga(r: &Row) -> Dispositivo {
@@ -515,8 +568,10 @@ impl ArchivioServer {
 
     /// Codice per attivare un dispositivo dell'utente: vale 10 minuti e una volta.
     pub fn crea_codice(&self, utente: &str, tipo: &str) -> Result<String, String> {
-        if !self.utenti()?.iter().any(|u| u.uuid == utente) {
-            return Err("utente non trovato".into());
+        match self.utenti()?.into_iter().find(|u| u.uuid == utente) {
+            None => return Err("utente non trovato".into()),
+            Some(u) if !u.attivo => return Err(format!("{} è disattivato: prima riattivalo (matita)", u.nome)),
+            Some(_) => {}
         }
         let codice = notespese_core::id::codice_breve();
         self.db.exec(

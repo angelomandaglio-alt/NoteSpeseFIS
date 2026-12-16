@@ -5,44 +5,44 @@
 use notespese_core::data::Data;
 
 use crate::archivio::{ArchivioServer, Dispositivo, Nota, STATI};
+use crate::ruoli::{Permesso, DI_SERIE};
 
-/// Chi sta usando le pagine (per ora scelto all'accesso: simulazione).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Ruolo {
-    Amministratore,
-    Responsabile,
-    Amministrazione,
+/// Chi sta usando le pagine: il suo ruolo con i permessi della pagina Ruoli
+/// (per ora il ruolo si sceglie all'accesso: prova).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ruolo {
+    pub nome: String,
+    pub permessi: Vec<Permesso>,
 }
 
 impl Ruolo {
-    pub fn codice(self) -> &'static str {
-        match self {
-            Ruolo::Amministratore => "amministratore",
-            Ruolo::Responsabile => "responsabile",
-            Ruolo::Amministrazione => "amministrazione",
-        }
+    /// Dal cookie (nome del ruolo, maiuscole indifferenti); `None` se non c'è
+    /// o se non può entrare in nessuna pagina (es. Tecnico).
+    pub fn da_codice(a: &ArchivioServer, s: &str) -> Option<Ruolo> {
+        let s = notespese_core::invio::campi_modulo(&format!("r={s}")).into_iter().next().map(|(_, v)| v).unwrap_or_default();
+        let nome = a.ruoli().ok()?.into_iter().find(|r| r.eq_ignore_ascii_case(s.trim()))?;
+        let permessi = a.permessi_di(&nome);
+        (!permessi.is_empty()).then_some(Ruolo { nome, permessi })
     }
-    pub fn da_codice(s: &str) -> Option<Ruolo> {
-        match s {
-            "amministratore" => Some(Ruolo::Amministratore),
-            "responsabile" => Some(Ruolo::Responsabile),
-            "amministrazione" => Some(Ruolo::Amministrazione),
-            _ => None,
-        }
+    pub fn codice(&self) -> String {
+        notespese_core::invio::codifica_url(&self.nome)
     }
-    pub fn nome(self) -> &'static str {
-        match self {
-            Ruolo::Amministratore => "Amministratore",
-            Ruolo::Responsabile => "Responsabile",
-            Ruolo::Amministrazione => "Amministrazione",
-        }
+    pub fn nome(&self) -> &str {
+        &self.nome
     }
-    /// Stati delle note nella Home.
-    pub fn stati_home(self) -> &'static [&'static str] {
-        match self {
-            Ruolo::Amministrazione => &["Da rimborsare"],
-            _ => &["Inviata"],
+    pub fn puo(&self, p: Permesso) -> bool {
+        self.permessi.contains(&p)
+    }
+    /// Stati delle note nella Home: da approvare e/o da rimborsare.
+    pub fn stati_home(&self) -> Vec<&'static str> {
+        let mut v = Vec::new();
+        if self.puo(Permesso::NoteApprova) || !self.puo(Permesso::NoteRimborsa) {
+            v.push("Inviata");
         }
+        if self.puo(Permesso::NoteRimborsa) {
+            v.push("Da rimborsare");
+        }
+        v
     }
 }
 
@@ -87,7 +87,7 @@ body{margin:0;background:#F3F5F8;font-family:Roboto,"Segoe UI",system-ui,sans-se
 a{color:#1F5FA8;text-decoration:none}a:hover{color:#174A84}
 button,.btn{font-family:inherit;cursor:pointer;height:40px;padding:0 16px;border-radius:8px;font-size:15px;font-weight:700;border:0;background:#1F5FA8;color:#fff;display:inline-flex;align-items:center}
 .btn-bianco{background:#fff;color:#1B1F24;border:1px solid #C4CCD6;font-weight:400}
-.btn-verde{background:#2E7D32}.btn-rosso{background:#fff;color:#C62828;border:1px solid #C62828}.btn-rosso-pieno{background:#C62828}
+.btn-verde{background:#2E7D32}.btn-rosso{background:#fff;color:#5E3F96;border:1px solid #8E6FC0}.btn-rosso-pieno{background:#C62828}
 .tutto{display:flex;flex-wrap:wrap;min-height:100vh}
 nav{flex:1 1 230px;max-width:100%;background:#fff;border-right:1px solid #D5DCE5;padding:20px 14px;display:flex;flex-direction:column;gap:6px}
 nav .voce{display:flex;justify-content:space-between;align-items:center;height:42px;padding:0 12px;border-radius:8px;color:#1B1F24}
@@ -136,18 +136,23 @@ fn pagina(titolo: &str, corpo: &str) -> String {
 
 /// Pagina con il menu a sinistra.
 fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &str, errore: &str, contenuto: &str) -> String {
-    let in_attesa = a.note(r.stati_home()).map(|v| v.len()).unwrap_or(0);
-    let mut voci = vec![
-        ("home", "/home", if r == Ruolo::Amministrazione { "Da rimborsare" } else { "Note da approvare" }, in_attesa),
-        ("archivio", "/archivio", "Archivio note", 0),
-    ];
-    // commesse del server: le gestiscono Responsabili e Amministrazione
-    if r == Ruolo::Responsabile || r == Ruolo::Amministrazione {
-        let proposte = a.proposte().map(|v| v.len()).unwrap_or(0);
+    let in_attesa = a.note(&r.stati_home()).map(|v| v.len()).unwrap_or(0);
+    let mut voci = vec![("home", "/home", titolo_home(&r).0, in_attesa)];
+    if r.puo(Permesso::NoteVedi) {
+        voci.push(("archivio", "/archivio", "Archivio note", 0));
+    }
+    // ogni pagina con il suo permesso (pagina Ruoli)
+    if r.puo(Permesso::Commesse) || r.puo(Permesso::Proposte) {
+        let proposte = if r.puo(Permesso::Proposte) { a.proposte().map(|v| v.len()).unwrap_or(0) } else { 0 };
         voci.push(("commesse", "/commesse", "Commesse", proposte));
     }
-    if r == Ruolo::Amministratore {
+    if r.puo(Permesso::Utenti) {
         voci.push(("utenti", "/utenti", "Utenti e dispositivi", 0));
+    }
+    if r.puo(Permesso::Ruoli) {
+        voci.push(("ruoli", "/ruoli", "Ruoli", 0));
+    }
+    if r.puo(Permesso::Server) {
         voci.push(("server", "/server", "Server e backup", 0));
     }
     let menu: String = voci
@@ -180,19 +185,26 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
     )
 }
 
-pub fn accesso() -> String {
+pub fn accesso(a: &ArchivioServer) -> String {
+    // nella prova si entra con un ruolo che può aprire almeno una pagina
+    let bottoni: String = a
+        .ruoli()
+        .unwrap_or_default()
+        .iter()
+        .filter(|r| !a.permessi_di(r).is_empty())
+        .map(|r| format!("<button class=\"btn-bianco\" name=\"ruolo\" value=\"{}\">{}</button>", h(r), h(r)))
+        .collect();
     pagina(
         "Accesso",
-        r#"<div class="tutto"><div class="accesso"><div class="scheda">
+        &r#"<div class="tutto"><div class="accesso"><div class="scheda">
         <div><div class="marchio" style="padding:0">FIS IMPIANTI</div><h1 style="font-size:26px">Note spese · server</h1></div>
         <p style="margin:0;color:#4A5563;line-height:1.5">Sul server vero si entra con il certificato aziendale (firma digitale). In questa prova sul PC scegli il ruolo.</p>
         <form method="post" action="/entra" style="display:flex;flex-direction:column;gap:8px">
         <span style="font-size:12px;font-weight:700;color:#8A5300">PROVA · entra come</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button class="btn-bianco" name="ruolo" value="amministratore">Amministratore</button>
-        <button class="btn-bianco" name="ruolo" value="responsabile">Responsabile</button>
-        <button class="btn-bianco" name="ruolo" value="amministrazione">Amministrazione</button>
-        </div></form></div></div></div>"#,
+        {bottoni}
+        </div></form></div></div></div>"#
+            .replace("{bottoni}", &bottoni),
     )
 }
 
@@ -222,13 +234,19 @@ fn riga_nota(n: &Nota, attesa: bool) -> String {
     )
 }
 
+/// Titolo e spiegazione della Home, secondo cosa può fare il ruolo.
+fn titolo_home(r: &Ruolo) -> (&'static str, &'static str) {
+    match (r.puo(Permesso::NoteApprova), r.puo(Permesso::NoteRimborsa)) {
+        (true, true) => ("Note da approvare e rimborsare", "Note inviate dai tecnici da approvare, e approvate da rimborsare."),
+        (true, false) => ("Note da approvare", "Note spese inviate dai tecnici, in attesa della tua approvazione."),
+        (false, true) => ("Note da rimborsare", "Approvate dai responsabili, con spese in contanti, carta personale o chilometri da pagare al dipendente."),
+        (false, false) => ("Note da approvare", "Vista di sola lettura: approvano i responsabili."),
+    }
+}
+
 pub fn home(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
-    let note = a.note(r.stati_home()).unwrap_or_default();
-    let (titolo, sotto) = match r {
-        Ruolo::Amministrazione => ("Note da rimborsare", "Approvate dai responsabili, con spese in contanti, carta personale o chilometri da pagare al dipendente."),
-        Ruolo::Amministratore => ("Note da approvare", "Vista di sola lettura: approvano i responsabili."),
-        Ruolo::Responsabile => ("Note da approvare", "Note spese inviate dai tecnici, in attesa della tua approvazione."),
-    };
+    let note = a.note(&r.stati_home()).unwrap_or_default();
+    let (titolo, sotto) = titolo_home(&r);
     let righe: String = note.iter().map(|n| riga_nota(n, true)).collect();
     let vuota = if note.is_empty() { "<div style=\"padding:28px;text-align:center;color:#4A5563\">Nessuna nota in attesa.</div>" } else { "" };
     let contenuto = format!(
@@ -306,8 +324,8 @@ pub fn dettaglio(a: &ArchivioServer, r: Ruolo, id: &str, errore: &str) -> Option
             format!("<li>{} · <b>{}</b> ({}){motivo}</li>", h(&ora_italiana(&p.quando)), h(&p.azione), h(&p.chi))
         })
         .collect();
-    let azioni = match (r, n.stato.as_str()) {
-        (Ruolo::Responsabile, "Inviata") => format!(
+    let azioni = match (n.stato.as_str(), r.puo(Permesso::NoteApprova), r.puo(Permesso::NoteRimborsa)) {
+        ("Inviata", true, _) => format!(
             "<form class=\"azioni\" method=\"post\" action=\"/nota/azione\"><input type=\"hidden\" name=\"id\" value=\"{}\">
             <button class=\"btn-verde\" name=\"azione\" value=\"Approvata\" style=\"height:46px\">Approva</button>
             <label for=\"motivo\" style=\"flex:1 1 300px;display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;color:#4A5563\">Per respingerla scrivi il motivo (il dipendente lo legge e corregge)</span>
@@ -315,7 +333,7 @@ pub fn dettaglio(a: &ArchivioServer, r: Ruolo, id: &str, errore: &str) -> Option
             <button class=\"btn-rosso\" name=\"azione\" value=\"Respinta\" style=\"height:46px\">Respingi</button></form>",
             h(id)
         ),
-        (Ruolo::Amministrazione, "Da rimborsare") => format!(
+        ("Da rimborsare", _, true) => format!(
             "<form class=\"azioni\" method=\"post\" action=\"/nota/azione\"><input type=\"hidden\" name=\"id\" value=\"{}\">
             <button class=\"btn-verde\" name=\"azione\" value=\"Rimborsata\" style=\"height:46px\">Segna rimborsata ({})</button>
             <span class=\"sotto\" style=\"font-size:13px\">Chiude la nota: il dipendente la vede «rimborsata». Le spese con la carta aziendale vanno al dipartimento fiscale.</span>
@@ -408,20 +426,34 @@ fn testo_dispositivo(d: &Dispositivo) -> String {
     )
 }
 
-pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per: &str, tipo: &str) -> String {
+pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore: &str, codice: &str, per: &str, tipo: &str) -> String {
     let dispositivi = a.dispositivi().unwrap_or_default();
-    let righe: String = a
-        .utenti()
-        .unwrap_or_default()
+    let tutti_ruoli = a.ruoli().unwrap_or_default();
+    let opzioni_ruolo = |scelto: &str| -> String {
+        tutti_ruoli.iter().map(|x| format!("<option{}>{}</option>", if x == scelto { " selected" } else { "" }, h(x))).collect()
+    };
+    let elenco = a.utenti().unwrap_or_default();
+    // modifica dell'utente (matita a sinistra della riga)
+    let modulo_modifica = match elenco.iter().find(|u| u.uuid == modifica) {
+        Some(u) => format!(
+            "<form class=\"azioni\" method=\"post\" action=\"/utenti/modifica\" style=\"align-items:flex-end;border:2px solid #1F5FA8\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+            <span style=\"flex:1 1 100%;font-size:16px;font-weight:700\">Modifica utente: {}</span>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Nome e cognome</span><input name=\"nome\" value=\"{}\" required></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 240px\"><span style=\"font-size:13px;font-weight:700\">Email</span><input name=\"email\" type=\"email\" value=\"{}\" placeholder=\"nome.cognome@fisimpianti.it\"></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 200px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\">{}</select></label>
+            <label style=\"display:flex;align-items:center;gap:8px;height:40px;font-size:15px\"><input type=\"checkbox\" name=\"attivo\" value=\"1\"{} style=\"width:20px;height:20px\">Utente attivo</label>
+            <button class=\"btn-verde\">Salva</button><a class=\"btn-bianco\" href=\"/utenti\" style=\"display:inline-flex;align-items:center;padding:0 14px;height:40px;border-radius:8px;text-decoration:none\">Annulla</a>
+            <span class=\"sotto\" style=\"flex:1 1 100%\">Togli «Utente attivo» per chi lascia l'azienda: non entra più, i suoi PC e telefoni si bloccano e le sue note restano in archivio.</span></form>",
+            h(&u.uuid), h(&u.nome), h(&u.nome), h(&u.email), opzioni_ruolo(&u.ruolo), if u.attivo { " checked" } else { "" }
+        ),
+        None => String::new(),
+    };
+    let righe: String = elenco
         .iter()
         .map(|u| {
             let suoi: Vec<&Dispositivo> = dispositivi.iter().filter(|d| d.utente == u.uuid).collect();
             let pc: String = suoi.iter().filter(|d| d.tipo == "PC").map(|d| testo_dispositivo(d)).collect::<Vec<_>>().join("<hr style=\"border:0;border-top:1px solid #E3E8EE\">");
             let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| testo_dispositivo(d)).collect();
-            let ruoli: String = ["Tecnico", "Responsabile", "Amministrazione", "Amministratore"]
-                .iter()
-                .map(|r| format!("<option{}>{r}</option>", if u.ruolo == *r { " selected" } else { "" }))
-                .collect();
             let attiva = format!(
                 "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">Codice per attivare il PC</button></form>",
                 h(&u.uuid)
@@ -431,11 +463,16 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
                 h(&u.uuid)
             );
             format!(
-                "<tr><td><b>{}</b><br><span class=\"grigio\">{} dati e {} foto sincronizzati</span></td><td><form method=\"post\" action=\"/utenti/ruolo\" style=\"display:flex;gap:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><select name=\"ruolo\" aria-label=\"Ruolo\">{ruoli}</select><button class=\"btn-bianco\" style=\"height:36px\">Salva</button></form></td><td>{}</td><td>{}</td></tr>",
+                "<tr><td style=\"width:44px\"><a href=\"/utenti?modifica={}\" title=\"Modifica l'utente\" aria-label=\"Modifica l'utente\" style=\"display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;border:1px solid #B9C0C8;border-radius:8px;background:#fff\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#1F5FA8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 20h4L19 9l-4-4L4 16z\"></path><path d=\"M13.5 6.5l4 4\"></path></svg></a></td>
+                <td><b style=\"{}\">{}</b><br><span class=\"grigio\">{}</span><br><span class=\"grigio\">{} dati e {} foto sincronizzati</span></td><td>{}{}</td><td>{}</td><td>{}</td></tr>",
+                h(&u.uuid),
+                if u.attivo { "" } else { "color:#8A94A3;text-decoration:line-through" },
                 h(&u.nome),
+                h(&u.email),
                 a.conta_record(&u.uuid).0,
                 a.conta_record(&u.uuid).1,
-                h(&u.uuid),
+                h(&u.ruolo),
+                if u.attivo { "" } else { "<br><b class=\"grigio\" style=\"font-size:12px\">Disattivato</b>" },
                 format!("{}{attiva}", if pc.is_empty() { "<span class=\"grigio\">nessun PC attivato</span>".to_string() } else { pc }),
                 format!("{}{attiva_tel}", if tel.is_empty() { "<span class=\"grigio\">nessun telefono attivato</span>".to_string() } else { tel }),
             )
@@ -479,11 +516,78 @@ pub fn utenti(a: &ArchivioServer, avviso: &str, errore: &str, codice: &str, per:
         "<h1>Utenti e dispositivi</h1>{riquadro_codice}
         <span class=\"sotto\" style=\"font-size:14px\">Un utente, un PC e un telefono. Gli utenti si creano qui; il PC si attiva con il codice. Un dispositivo bloccato non può più inviare né ricevere.</span>
         <form class=\"azioni\" method=\"post\" action=\"/utenti/nuovo\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 240px\"><span style=\"font-size:13px;font-weight:700\">Nome e cognome</span><input name=\"nome\" placeholder=\"es. Giulia Neri\"></label>
-        <label style=\"display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\"><option>Tecnico</option><option>Responsabile</option><option>Amministrazione</option><option>Amministratore</option></select></label>
-        <button class=\"btn-verde\">+ Nuovo utente</button></form>
-        <div class=\"carta\"><table><tr><th>Utente</th><th>Ruolo</th><th>PC</th><th>Telefono</th></tr>{righe}</table></div>"
+        <label style=\"display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\">{}</select></label>
+        <button class=\"btn-verde\">+ Nuovo utente</button></form>{modulo_modifica}
+        <div class=\"carta\"><table><tr><th></th><th>Utente</th><th>Ruolo</th><th>PC</th><th>Telefono</th></tr>{righe}</table></div>",
+        opzioni_ruolo("Tecnico")
     );
-    con_menu(a, Ruolo::Amministratore, "utenti", "Utenti", avviso, errore, &contenuto)
+    con_menu(a, r, "utenti", "Utenti", avviso, errore, &contenuto)
+}
+
+/// Pagina «Ruoli» (come in PERES): ruoli aggiunti con frecce e X, poi la
+/// tabella un permesso per riga e un ruolo per colonna, con «Salva» in alto.
+pub fn ruoli(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
+    let ruoli = a.ruoli().unwrap_or_default();
+    let t = a.permessi().unwrap_or_default();
+    let aggiunti: Vec<&String> = ruoli.iter().filter(|x| !DI_SERIE.contains(&x.as_str())).collect();
+    let freccia = |d: &str| format!("<svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#33404F\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"{d}\"></path></svg>");
+    let piccolo = "width:32px;height:32px;display:inline-flex;align-items:center;justify-content:center;border:1px solid #C4CCD6;border-radius:6px;background:#fff;padding:0";
+    let elenco_aggiunti: String = aggiunti
+        .iter()
+        .enumerate()
+        .map(|(k, n)| {
+            let modulo = |azione: &str, verso: &str, etichetta: &str, icona: String, spento: bool| {
+                format!(
+                    "<form method=\"post\" action=\"/ruoli/{azione}\" style=\"display:inline\"><input type=\"hidden\" name=\"nome\" value=\"{}\"><input type=\"hidden\" name=\"verso\" value=\"{verso}\"><button aria-label=\"{etichetta}\" title=\"{etichetta}\" style=\"{piccolo}\"{}>{icona}</button></form>",
+                    h(n),
+                    if spento { " disabled" } else { "" }
+                )
+            };
+            format!(
+                "<div style=\"display:flex;align-items:center;gap:6px\">{}{}{}<span style=\"font-size:15px;padding-left:6px\">{}</span></div>",
+                modulo("sposta", "su", "Sposta su", freccia("M6 15l6-6 6 6"), k == 0),
+                modulo("sposta", "giu", "Sposta giù", freccia("M6 9l6 6 6-6"), k + 1 == aggiunti.len()),
+                modulo("togli", "", "Togli il ruolo", freccia("M6 6l12 12M18 6L6 18"), false),
+                h(n)
+            )
+        })
+        .collect();
+    let intestazione: String = ruoli.iter().map(|n| format!("<th style=\"text-align:center\">{}</th>", h(n))).collect();
+    let righe: String = Permesso::TUTTI
+        .iter()
+        .map(|p| {
+            let celle: String = ruoli
+                .iter()
+                .map(|n| {
+                    let si = t.get(&(n.clone(), *p)).copied().unwrap_or(false);
+                    let fisso = p.fisso(n);
+                    format!(
+                        "<td style=\"text-align:center\"><input type=\"checkbox\" form=\"permessi\" name=\"{}|{}\" value=\"1\" aria-label=\"{}: {}\"{}{}{} style=\"width:20px;height:20px\"></td>",
+                        h(n),
+                        p.codice(),
+                        h(n),
+                        p.testo(),
+                        if si { " checked" } else { "" },
+                        if fisso { " disabled" } else { "" },
+                        if fisso { " title=\"L'Amministratore ha sempre questo permesso\"" } else { "" }
+                    )
+                })
+                .collect();
+            format!("<tr><td>{}</td>{celle}</tr>", p.testo())
+        })
+        .collect();
+    let contenuto = format!(
+        "<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:12px\"><h1 style=\"flex:1 1 300px;margin:0\">Ruoli</h1>
+        <form id=\"permessi\" method=\"post\" action=\"/ruoli/salva\"><button class=\"btn-verde\">Salva</button></form>
+        <form method=\"post\" action=\"/ruoli/predefiniti\"><button class=\"btn-bianco\">Permessi predefiniti</button></form></div>
+        <p class=\"grigio\" style=\"margin:0\">Per ogni ruolo si sceglie cosa può fare nelle pagine del server. Le regole valgono per tutti; ogni utente ha un ruolo (pagina Utenti). L'Amministratore ha sempre Utenti e Ruoli, così nessuno resta chiuso fuori. I tecnici usano il PC e il telefono: le pagine del server non servono loro.</p>
+        <form class=\"azioni\" method=\"post\" action=\"/ruoli/aggiungi\" style=\"align-items:flex-end\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 240px\"><span style=\"font-size:13px;font-weight:700\">Nuovo ruolo</span><input name=\"nome\" placeholder=\"es. Capo cantiere\" required></label>
+        <button>+ Aggiungi ruolo</button></form>
+        {}
+        <div class=\"carta\" style=\"overflow-x:auto\"><table><tr><th>Permesso</th>{intestazione}</tr>{righe}</table></div>",
+        if aggiunti.is_empty() { String::new() } else { format!("<div class=\"azioni\" style=\"flex-direction:column;align-items:flex-start;gap:6px\"><span style=\"font-size:13px;font-weight:700\">Ruoli aggiunti</span>{elenco_aggiunti}</div>") }
+    );
+    con_menu(a, r, "ruoli", "Ruoli", avviso, errore, &contenuto)
 }
 
 /// Indirizzo del server come lo vedono i telefoni: quello scritto in «Server
@@ -512,7 +616,7 @@ pub fn ip_di_questo_pc() -> String {
 
 /// Pagina «Server e backup» (amministratore): dove sono database e backup,
 /// seconda cartella, «Backup adesso» e l'elenco delle copie.
-pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
+pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
     let cartella = crate::backup::cartella(&a.percorso);
     let seconda = a.impostazione("backup_seconda").unwrap_or_default();
     let copie = crate::backup::elenco(&cartella);
@@ -561,7 +665,7 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
         h(&format!("http://{}:{}", ip_di_questo_pc(), a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()))),
         h(&format!("http://{}:{}", ip_di_questo_pc(), a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()))),
     );
-    con_menu(a, Ruolo::Amministratore, "server", "Server e backup", avviso, errore, &contenuto)
+    con_menu(a, r, "server", "Server e backup", avviso, errore, &contenuto)
 }
 
 
