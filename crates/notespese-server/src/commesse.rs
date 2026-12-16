@@ -183,7 +183,7 @@ impl ArchivioServer {
                     utente: u.uuid.clone(),
                     nome_utente: u.nome.clone(),
                     uuid: c.uuid.clone(),
-                    cliente: c.testo("cliente"),
+                    cliente: self.nome_cliente_di(&u.uuid, &c.testo("cliente")),
                     luogo: c.testo("luogo"),
                     paese: c.testo("paese"),
                     trasferte: trasferte.iter().filter(|t| t.testo("commessa") == c.uuid).count(),
@@ -246,17 +246,67 @@ impl ArchivioServer {
         })
     }
 
+    /// Il cliente sul PC è una voce dell'elenco Clienti (tabella `clienti`):
+    /// dall'UUID al nome; un testo scritto a mano resta com'è.
+    fn nome_cliente_di(&self, utente: &str, cliente: &str) -> String {
+        if !notespese_core::id::valido(cliente) {
+            return cliente.to_string();
+        }
+        self.record_di(utente, "clienti")
+            .ok()
+            .and_then(|v| v.into_iter().find(|x| x.uuid == cliente).map(|x| x.testo("nome")))
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| cliente.to_string())
+    }
+
+    /// Commesse del server create quando il cliente restava un UUID (errore
+    /// corretto): si mette il nome della voce, cercata tra i dati dei tecnici.
+    pub fn ripara_clienti(&self) -> Result<usize, String> {
+        let mut n = 0;
+        for mut m in self.commesse_master()?.into_iter().filter(|m| notespese_core::id::valido(&m.cliente)) {
+            let nome = self.utenti()?.iter().map(|u| self.nome_cliente_di(&u.uuid, &m.cliente)).find(|x| *x != m.cliente);
+            if let Some(nome) = nome {
+                m.cliente = nome;
+                self.db.transaction(|d| {
+                    d.exec("UPDATE commesse_master SET cliente=?2, modificata=?3 WHERE uuid=?1", params![&m.uuid, &m.cliente, &adesso_utc()])?;
+                    self.propaga(d, &m)
+                })?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
+    /// Cambia i dati di una commessa del server (solo dal server): arrivano a
+    /// tutti i PC e telefoni con la sincronizzazione. Niente doppioni sul numero.
+    pub fn modifica_commessa(&self, uuid: &str, numero: &str, cliente: &str, luogo: &str, paese: &str) -> Result<Master, String> {
+        let mut m = self.commesse_master()?.into_iter().find(|c| c.uuid == uuid).ok_or("commessa non trovata")?;
+        let k = chiave_commessa(numero);
+        if k.is_empty() {
+            return Err("scrivi il numero della commessa".into());
+        }
+        if let Some(c) = self.commesse_master()?.into_iter().find(|c| c.uuid != uuid && chiave_commessa(&c.numero) == k) {
+            return Err(format!("c'è già la commessa {} – {}: non se ne possono avere due con lo stesso numero", c.numero, c.cliente));
+        }
+        m.numero = numero.trim().to_string();
+        m.cliente = cliente.trim().to_string();
+        m.luogo = luogo.trim().to_string();
+        m.paese = paese.trim().to_uppercase();
+        self.db.transaction(|d| {
+            d.exec(
+                "UPDATE commesse_master SET numero=?2, cliente=?3, luogo=?4, paese=?5, modificata=?6 WHERE uuid=?1",
+                params![&m.uuid, &m.numero, &m.cliente, &m.luogo, &m.paese, &adesso_utc()],
+            )?;
+            self.propaga(d, &m)
+        })?;
+        Ok(m)
+    }
+
     /// Crea la commessa del server dalla proposta di un tecnico e la collega.
     pub fn commessa_da_proposta(&self, utente: &str, provvisoria: &str) -> Result<Master, String> {
         let p = self.proposte()?.into_iter().find(|p| p.utente == utente && p.uuid == provvisoria).ok_or("commessa proposta non trovata")?;
-        // il cliente sul PC è una voce dell'elenco: si prende il suo nome
-        let cliente = self
-            .record_di(utente, "voci")?
-            .into_iter()
-            .find(|v| v.uuid == p.cliente)
-            .map(|v| v.testo("nome"))
-            .unwrap_or(p.cliente.clone());
-        let m = self.nuova_commessa(&p.numero, &cliente, &p.luogo, &p.paese)?;
+        // `proposte` dà già il nome del cliente (non l'UUID della voce)
+        let m = self.nuova_commessa(&p.numero, &p.cliente, &p.luogo, &p.paese)?;
         self.collega_commessa(utente, provvisoria, &m.uuid)?;
         Ok(m)
     }

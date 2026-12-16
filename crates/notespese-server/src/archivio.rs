@@ -144,6 +144,7 @@ impl ArchivioServer {
         }
         let a = ArchivioServer { db, percorso: Default::default() };
         a.crea_tabella_commesse()?;
+        a.ripara_clienti()?;
         Ok(a)
     }
 

@@ -267,7 +267,13 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         },
         // commesse del server: Responsabili e Amministrazione
         ("GET", "/commesse") if ruolo != Ruolo::Amministratore => {
-            Risposta::html(pagine::commesse(a, ruolo, &r.param("avviso"), &r.param("errore"), r.param("nuova") == "1"))
+            Risposta::html(pagine::commesse(a, ruolo, &r.param("avviso"), &r.param("errore"), r.param("nuova") == "1", &r.param("modifica")))
+        }
+        ("POST", "/commesse/modifica") if ruolo != Ruolo::Amministratore => {
+            match a.modifica_commessa(&campo("id"), &campo("numero"), &campo("cliente"), &campo("luogo"), &campo("paese")) {
+                Ok(m) => Risposta::vai(&format!("/commesse?avviso={}", codifica_url(&format!("Commessa {} salvata: i PC e i telefoni la aggiornano alla prossima sincronizzazione.", m.numero)))),
+                Err(e) => Risposta::vai(&format!("/commesse?modifica={}&errore={}", codifica_url(&campo("id")), codifica_url(&e))),
+            }
         }
         ("POST", "/commesse/nuova") if ruolo != Ruolo::Amministratore => {
             match a.nuova_commessa(&campo("numero"), &campo("cliente"), &campo("luogo"), &campo("paese")) {
@@ -589,6 +595,23 @@ mod prove {
         std::thread::sleep(std::time::Duration::from_millis(1100));
         notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
         assert!(pc.commesse(false).unwrap().iter().all(|c| c.uuid != m[0].uuid));
+        // modificata dal server: il nuovo cliente arriva al PC
+        post(porta, "/commesse/modifica", "responsabile", &format!("id={}&numero=23105&cliente=Deeside%20Paper&luogo=Shotton&paese=gb", m[0].uuid));
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        let mc = pc.commesse(true).unwrap().into_iter().find(|c| c.uuid == m[0].uuid).unwrap();
+        assert_eq!((mc.cliente.as_str(), mc.paese.as_str()), ("Deeside Paper", "GB"));
+        // il cliente scelto dall'elenco del PC: sul server si vede il nome, non l'UUID
+        let mut voce = notespese_core::modelli::Voce { nome: "ICT Industrie Cartiere Tronchetti".into(), ..Default::default() };
+        pc.salva_voce(notespese_core::modelli::Elenco::Clienti, &mut voce).unwrap();
+        let mut c2 = Commessa { numero: "23200".into(), cliente: voce.uuid.clone(), paese: "IT".into(), ..Default::default() };
+        pc.salva_commessa(&mut c2).unwrap();
+        notespese_core::sincro::sincronizza(&percorso_pc, &url).unwrap();
+        let pagina = get(porta, "/commesse", "responsabile").1;
+        assert!(pagina.contains("ICT Industrie Cartiere Tronchetti") && !pagina.contains(&voce.uuid), "{pagina}");
+        post(porta, "/commesse/da_proposta", "responsabile", &format!("utente={utente}&provvisoria={}", c2.uuid));
+        let pagina = get(porta, "/commesse", "responsabile").1;
+        assert!(pagina.contains("<b>23200</b></td><td>ICT Industrie Cartiere Tronchetti"), "{pagina}");
         // un dispositivo bloccato non sincronizza
         post(porta, "/dispositivi/blocca", "amministratore", &format!("id={}&blocca=1", tel.dispositivo));
         assert!(notespese_core::sincro::sincronizza(&percorso_tel, &url).is_err());

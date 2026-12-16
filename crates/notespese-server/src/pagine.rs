@@ -567,9 +567,24 @@ pub fn server(a: &ArchivioServer, avviso: &str, errore: &str) -> String {
 
 /// Pagina «Commesse» (Responsabili e Amministrazione): commesse del server,
 /// attive e disattivate, e commesse proposte dai tecnici da collegare.
-pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova: bool) -> String {
+pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova: bool, modifica: &str) -> String {
     let master = a.commesse_master().unwrap_or_default();
     let proposte = a.proposte().unwrap_or_default();
+    // modifica di una commessa del server (matita a sinistra della riga)
+    let modulo_modifica = match master.iter().find(|m| m.uuid == modifica) {
+        Some(m) => format!(
+            "<form class=\"azioni\" method=\"post\" action=\"/commesse/modifica\" style=\"align-items:flex-end;border:2px solid #1F5FA8\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+            <span style=\"flex:1 1 100%;font-size:16px;font-weight:700\">Modifica la commessa {}</span>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 140px\"><span style=\"font-size:13px;font-weight:700\">Numero</span><input name=\"numero\" value=\"{}\" required></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Cliente / impianto</span><input name=\"cliente\" value=\"{}\"></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 180px\"><span style=\"font-size:13px;font-weight:700\">Località</span><input name=\"luogo\" value=\"{}\"></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 110px\"><span style=\"font-size:13px;font-weight:700\">Paese</span><input name=\"paese\" value=\"{}\" maxlength=\"2\"></label>
+            <button class=\"btn-verde\">Salva</button><a class=\"btn-bianco\" href=\"/commesse\" style=\"display:inline-flex;align-items:center;padding:0 14px;height:40px;border-radius:8px;text-decoration:none\">Annulla</a>
+            <span class=\"sotto\" style=\"flex:1 1 100%\">Il nuovo nome arriva a tutti i PC e telefoni con la prossima sincronizzazione; le trasferte restano collegate.</span></form>",
+            h(&m.uuid), h(&m.numero), h(&m.numero), h(&m.cliente), h(&m.luogo), h(&m.paese)
+        ),
+        None => String::new(),
+    };
     let modulo_nuova = if nuova {
         "<form class=\"azioni\" method=\"post\" action=\"/commesse/nuova\" style=\"align-items:flex-end\">
         <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 140px\"><span style=\"font-size:13px;font-weight:700\">Numero</span><input name=\"numero\" placeholder=\"es. 23105\" required></label>
@@ -590,7 +605,7 @@ pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova:
         let righe: String = proposte
             .iter()
             .map(|p| {
-                let testo = [p.numero.clone(), p.luogo.clone()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+                let testo = [p.numero.clone(), p.cliente.clone(), p.luogo.clone()].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
                 let nascosti = format!("<input type=\"hidden\" name=\"utente\" value=\"{}\"><input type=\"hidden\" name=\"provvisoria\" value=\"{}\">", h(&p.utente), h(&p.uuid));
                 let simile = match &p.simile {
                     Some(m) => format!(
@@ -624,8 +639,9 @@ pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova:
         .iter()
         .map(|m| {
             format!(
-                "<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td>{}</td><td class=\"grigio\">{}</td><td>{}</td>
+                "<tr><td style=\"width:44px\"><a href=\"/commesse?modifica={}\" title=\"Modifica la commessa\" aria-label=\"Modifica la commessa\" style=\"display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;border:1px solid #B9C0C8;border-radius:8px;background:#fff\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#1F5FA8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 20h4L19 9l-4-4L4 16z\"></path><path d=\"M13.5 6.5l4 4\"></path></svg></a></td><td><b>{}</b></td><td>{}</td><td>{}</td><td>{}</td><td class=\"grigio\">{}</td><td>{}</td>
                 <td><form method=\"post\" action=\"/commesse/attiva\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"attiva\" value=\"{}\"><button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form></td></tr>",
+                h(&m.uuid),
                 h(&m.numero),
                 h(&m.cliente),
                 h(&m.luogo),
@@ -643,9 +659,9 @@ pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova:
     let contenuto = format!(
         "<div style=\"display:flex;flex-wrap:wrap;align-items:center;gap:12px\"><h1 style=\"flex:1 1 300px;margin:0\">Commesse</h1>
         <a class=\"btn\" href=\"/commesse?nuova=1\">+ Nuova commessa</a></div>
-        <p class=\"grigio\" style=\"margin:0\">Le commesse valgono per tutti i tecnici. Sul PC e sul telefono si vedono solo quelle <b>attive</b>; il nome è sempre quello scritto qui e lì non si cambia. Attivare e disattivare si fa solo qui.</p>
-        {modulo_nuova}{riquadro_proposte}
-        <div class=\"carta\"><table><tr><th>Numero</th><th>Cliente / impianto</th><th>Località</th><th>Paese</th><th>Tecnici e trasferte</th><th>Stato</th><th></th></tr>{righe}</table>{vuota}</div>"
+        <p class=\"grigio\" style=\"margin:0\">Le commesse valgono per tutti i tecnici. Sul PC e sul telefono si vedono solo quelle <b>attive</b>; il nome è sempre quello scritto qui e lì non si cambia. Modificarle (matita), attivarle e disattivarle si fa solo qui.</p>
+        {modulo_modifica}{modulo_nuova}{riquadro_proposte}
+        <div class=\"carta\"><table><tr><th></th><th>Numero</th><th>Cliente / impianto</th><th>Località</th><th>Paese</th><th>Tecnici e trasferte</th><th>Stato</th><th></th></tr>{righe}</table>{vuota}</div>"
     );
     con_menu(a, r, "commesse", "Commesse", avviso, errore, &contenuto)
 }
