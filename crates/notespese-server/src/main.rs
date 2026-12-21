@@ -99,11 +99,17 @@ fn rispondi_alle_ricerche(porta: u16) {
         eprintln!("Ricerca automatica non attiva (porta UDP {} occupata): sul telefono scrivi l'indirizzo a mano.", notespese_core::invio::PORTA_RICERCA);
         return;
     };
+    println!("Ricerca:  attiva sulla porta UDP {}", notespese_core::invio::PORTA_RICERCA);
     std::thread::spawn(move || {
         let mut b = [0u8; 256];
         while let Ok((n, da)) = u.recv_from(&mut b) {
-            if let Some(r) = notespese_core::invio::rispondi_ricerca(&b[..n], porta) {
-                let _ = u.send_to(r.as_bytes(), da);
+            // nel log: si vede se le ricerche dei telefoni arrivano (utile su Linux/container)
+            match notespese_core::invio::rispondi_ricerca(&b[..n], porta) {
+                Some(r) => match u.send_to(r.as_bytes(), da) {
+                    Ok(_) => println!("Ricerca da {da}: risposto «{r}»"),
+                    Err(e) => eprintln!("Ricerca da {da}: risposta non inviata ({e})"),
+                },
+                None => eprintln!("Pacchetto UDP da {da} ignorato (non è una ricerca di Note Spese)"),
             }
         }
     });
