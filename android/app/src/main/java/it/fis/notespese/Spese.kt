@@ -205,12 +205,16 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
         }
     }, annullato = { lettura = "" })
 
-    fun nuovoScontrino() {
+    // di base si parte dalla foto; il QR solo se lo scegli tu (scontrino che lo ha)
+    fun nuovoScontrino(conQr: Boolean = false) {
         errore = ""
         scope.launch {
-            lettura = "1 · Inquadra il QR dello scontrino (se non c'è, chiudi)"
-            qr = Foto.inquadraQr(contesto)
-            lettura = "2 · Fotografa lo scontrino: i bordi si trovano da soli, correggi gli angoli se serve"
+            qr = ""
+            if (conQr) {
+                lettura = "1 · Inquadra il QR dello scontrino (se non si legge, chiudi)"
+                qr = Foto.inquadraQr(contesto)
+            }
+            lettura = (if (conQr) "2 · " else "") + "Fotografa lo scontrino: i bordi si trovano da soli, correggi gli angoli se serve"
             scatta()
         }
     }
@@ -246,8 +250,12 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icone.fotocamera, null, tint = Color.White, modifier = Modifier.size(44.dp))
                         Text("Nuovo scontrino", fontSize = 22.sp, fontWeight = FontWeight.Medium)
-                        Text("QR e foto", fontSize = 14.sp, color = Color(0xFFD6E4F5))
+                        Text("foto dello scontrino", fontSize = 14.sp, color = Color(0xFFD6E4F5))
                     }
+                }
+                OutlinedButton(onClick = { nuovoScontrino(conQr = true) }, enabled = lettura.isEmpty(), modifier = Modifier.fillMaxWidth().height(56.dp),
+                    shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Tema.blu), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White)) {
+                    Text("Scontrino con QR-code: prima il QR, poi la foto", fontSize = 16.sp, color = Tema.blu)
                 }
                 OutlinedButton(
                     onClick = {

@@ -310,7 +310,8 @@ impl PaginaFoglioOre {
             .min_scrolled_height(altezza_giorni)
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                for g in &giorni {
+                // dal giorno più recente in alto
+                for g in giorni.iter().rev() {
                     ui.add_space(10.0);
                     let tipo = cal.tipo(*g);
                     let festa = cal.festivita(*g).map(|f| format!(" – {f}")).unwrap_or_default();

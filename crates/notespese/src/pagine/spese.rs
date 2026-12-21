@@ -15,7 +15,10 @@ use super::chilometri::SezioneChilometri;
 use super::giustificativi::Allegati;
 use super::{finestra_conferma, scegli_trasferta, Conferma};
 use crate::ui::tendina::{self, NuovaVoce, NuovoCodice, TipoCodice};
-use crate::ui::{campo_data, riquadro, salva_e_apri_excel, salva_e_apri_pdf, titolo, PulsanteModifica, Icona, Icone, Stato, Tabella, Tema};
+use crate::ui::{campo_data, riquadro, salva_e_apri_excel, salva_e_apri_pdf, titolo, Divisore, PulsanteModifica, Icona, Icone, Stato, Tabella, Tema};
+
+/// Divisore fra le spese e i rimborsi chilometrici (come nel foglio ore).
+const SPESE: Divisore = Divisore::new("spese.elenco", 300.0, 100.0);
 
 /// Spesa in modifica, con i campi numerici come testo.
 struct Editor {
@@ -432,10 +435,12 @@ impl PaginaSpese {
             ("Foto", 45.0),
         ]);
         let scelta = self.editor.as_ref().map(|e| e.s.uuid.clone()).unwrap_or_default();
+        let altezza = SPESE.altezza(ui, a);
         egui::ScrollArea::vertical()
             .id_salt("elenco_spese")
-            .max_height(300.0)
-            .auto_shrink([false, true])
+            .max_height(altezza)
+            .min_scrolled_height(altezza)
+            .auto_shrink([false, false])
             .show(ui, |ui| {
                 t.intestazione(ui);
                 for (k, s) in spese.iter().enumerate() {
@@ -474,6 +479,9 @@ impl PaginaSpese {
                     ui.label(RichText::new("Nessuna spesa: premi «Nuova spesa».").weak());
                 }
             });
+
+        // la barra fra spese e chilometri: trascinando si dà più spazio alle spese
+        SPESE.maniglia(ui, a);
 
         // ---- rimborsi chilometrici ----
         self.chilometri.mostra(ui, a, icone, stato, &tr);
