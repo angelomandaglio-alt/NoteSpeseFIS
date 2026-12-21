@@ -1,0 +1,30 @@
+# Quadlet di Podman (rootless) per il server di Note Spese FIS.
+# Va in ~/.config/containers/systemd/notespese.container dell'utente
+# che fa girare i container; poi:
+#   systemctl --user daemon-reload
+#   systemctl --user start notespese
+# Istruzioni complete: deploy/README.md
+
+[Unit]
+Description=Note Spese FIS - server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=notespese
+Image=ghcr.io/angelomandaglio-alt/notespese-server:latest
+# «podman auto-update» scarica le nuove versioni pubblicate da GitHub
+AutoUpdate=registry
+# database, backup e app dei telefoni (volume con nome: niente problemi di SELinux)
+Volume=notespese-dati:/dati
+PublishPort=8080:8080/tcp
+# ricerca automatica dei telefoni in LAN (fuori sede, via WireGuard, si scrive l'indirizzo)
+PublishPort=8079:8079/udp
+Environment=TZ=Europe/Rome
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

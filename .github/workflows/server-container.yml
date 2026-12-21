@@ -1,0 +1,46 @@
+# Server Linux in un container → ghcr.io/angelomandaglio-alt/notespese-server
+# (tag «latest» e il codice del commit). Si usa con Podman/Quadlet: deploy/README.md
+name: Server (container Linux)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/notespese-core/**"
+      - "crates/notespese-server/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "assets/**"
+      - "Containerfile"
+      - ".github/workflows/server-container.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  immagine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prove del server
+        run: |
+          sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+          cargo test --release -p notespese-core -p notespese-server
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Containerfile
+          push: true
+          tags: |
+            ghcr.io/angelomandaglio-alt/notespese-server:latest
+            ghcr.io/angelomandaglio-alt/notespese-server:${{ github.sha }}

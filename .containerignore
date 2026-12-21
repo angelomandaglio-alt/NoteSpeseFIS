@@ -1,0 +1,6 @@
+target
+android
+installer
+*.exe
+*.db
+.git
