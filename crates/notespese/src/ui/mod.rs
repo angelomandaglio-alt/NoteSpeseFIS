@@ -14,6 +14,7 @@
 //! | [`titolo`], [`riquadro`] | `riquadro.rs` | Titolo di pagina, riquadro di compilazione    |
 //! | [`sezione`], [`Divisore`] | `divisore.rs` | Parti della pagina in riquadri, altezza regolabile |
 //! | [`salva_e_apri_pdf`] | `stampa.rs`   | "Salva con nome" dei PDF e dei file Excel e apertura |
+//! | [`pdf_foto`]        | `pdf_foto.rs`  | PDF allegati: ogni pagina diventa una foto (Windows) |
 
 pub mod copia;
 mod data;
@@ -24,6 +25,7 @@ mod divisore;
 mod icone;
 mod maiuscole;
 mod modifica;
+pub mod pdf_foto;
 mod riquadro;
 mod stampa;
 mod stato;

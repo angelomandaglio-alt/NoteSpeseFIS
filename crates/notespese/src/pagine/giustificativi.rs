@@ -115,8 +115,8 @@ impl Allegati {
         };
     }
 
-    /// Foto da allegare (dalla finestra di scelta o trascinate sulla finestra).
-    /// Restituisce gli errori (file che non sono foto).
+    /// Foto o PDF da allegare (dalla finestra di scelta o trascinati sulla
+    /// finestra); un PDF diventa una foto per pagina. Restituisce gli errori.
     pub fn aggiungi(&mut self, ctx: &egui::Context, percorsi: Vec<PathBuf>, pagamento: Pagamento, paese: &str) -> Vec<String> {
         let mut errori = Vec::new();
         for p in percorsi {
@@ -131,9 +131,17 @@ impl Allegati {
                     continue;
                 }
             };
+            // PDF (biglietti, fatture, ricevute online): ogni pagina diventa una foto
+            if crate::ui::pdf_foto::e_pdf(&dati) {
+                match crate::ui::pdf_foto::pagine_in_foto(&p) {
+                    Ok(pagine) => errori.extend(self.aggiungi(ctx, pagine, pagamento, paese)),
+                    Err(e) => errori.push(format!("{nome}: {e}")),
+                }
+                continue;
+            }
             let formato = Formato::di(&dati);
             if formato == Formato::Sconosciuto {
-                errori.push(format!("{nome}: servono foto JPEG o PNG"));
+                errori.push(format!("{nome}: servono foto JPEG o PNG, oppure un PDF"));
                 continue;
             }
             // la prima è lo scontrino; con la carta aziendale la seconda è la ricevuta della carta
@@ -293,18 +301,20 @@ impl Allegati {
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Giustificativi (foto)").strong().color(Tema::BLU));
-            if icone.pulsante(ui, Icona::Cartella, "Allega foto…", true).clicked() {
+            ui.label(RichText::new("Giustificativi (foto o PDF)").strong().color(Tema::BLU));
+            if icone.pulsante(ui, Icona::Cartella, "Allega foto o PDF…", true).clicked() {
                 if let Some(f) = rfd::FileDialog::new()
-                    .set_title("Foto dello scontrino o della ricevuta")
+                    .set_title("Foto o PDF dello scontrino, del biglietto o della ricevuta")
+                    .add_filter("Foto e PDF", &["jpg", "jpeg", "png", "pdf"])
                     .add_filter("Foto (JPEG, PNG)", &["jpg", "jpeg", "png"])
+                    .add_filter("PDF", &["pdf"])
                     .pick_files()
                 {
                     errori = self.aggiungi(ui.ctx(), f, pagamento, &contesto.paese);
                 }
             }
             ui.label(
-                RichText::new("Puoi anche trascinare le foto sulla finestra. Clic sulla foto: si apre.")
+                RichText::new("Puoi anche trascinare foto e PDF sulla finestra (ogni pagina del PDF diventa una foto). Clic sulla foto: si apre.")
                     .small()
                     .weak(),
             );

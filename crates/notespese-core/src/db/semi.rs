@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// Contratto applicato da FIS Impianti: CCNL Unionmeccanica Confapi per la
+/// piccola e media industria metalmeccanica e l'installazione di impianti
+/// (rinnovo 4 giugno 2026, in vigore dal 1° gennaio 2025 al 31 dicembre 2028).
+pub(crate) const CCNL_NOME: &str = "CCNL Unionmeccanica Confapi – PMI metalmeccaniche e installazione impianti";
+pub(crate) const CCNL_DAL: &str = "2025-01-01";
+
 impl Archivio {
     /// Valori iniziali delle tabelle di riferimento (solo se sono vuote).
     /// Non vanno nel registro delle modifiche: ogni dispositivo li crea da
@@ -118,8 +124,8 @@ impl Archivio {
                      VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?8,?9,?10)",
                     params![
                         &u,
-                        "CCNL Metalmeccanici Industria (da confermare)",
-                        "2025-11-22",
+                        CCNL_NOME,
+                        CCNL_DAL,
                         r.ordinarie,
                         r.prime_straordinario,
                         r.notte_da,
@@ -130,6 +136,20 @@ impl Archivio {
                     ],
                 )?;
                 self.registra("regole_contratto", &u, "inserito")?;
+            }
+            // il contratto di FIS è il Confapi (21/12/2026): si corregge il nome
+            // messo all'inizio (le soglie in ore sono le stesse)
+            for r in self.db.query(
+                "SELECT uuid FROM regole_contratto WHERE nome=?1",
+                params!["CCNL Metalmeccanici Industria (da confermare)"],
+            )? {
+                let u = s(&r, 0);
+                let (adesso, autore, disp) = self.meta();
+                self.db.exec(
+                    "UPDATE regole_contratto SET nome=?2,valida_dal=?3,modificato=?4,autore=?5,dispositivo=?6 WHERE uuid=?1",
+                    params![&u, CCNL_NOME, CCNL_DAL, &adesso, &autore, &disp],
+                )?;
+                self.registra("regole_contratto", &u, "modificato")?;
             }
             Ok(())
         })
@@ -237,6 +257,18 @@ mod tests {
         assert_eq!(a.valute().unwrap().iter().find(|v| v.codice == "JPY").unwrap().decimali, 0);
         assert_eq!(a.regole(d(2026, 10, 5)).unwrap(), Regole::default());
         assert_eq!(a.modifiche_da_inviare().unwrap(), 0);
+    }
+
+    #[test]
+    fn contratto_confapi() {
+        let a = Archivio::memoria().unwrap();
+        let nome = |a: &Archivio| a.db.query("SELECT nome FROM regole_contratto", &[]).unwrap().iter().map(|r| s(r, 0)).collect::<Vec<_>>();
+        assert_eq!(nome(&a), vec![CCNL_NOME.to_string()]);
+        // archivi già esistenti: il nome provvisorio si corregge all'avvio
+        a.db.exec("UPDATE regole_contratto SET nome='CCNL Metalmeccanici Industria (da confermare)'", &[]).unwrap();
+        a.semina_tabelle().unwrap();
+        assert_eq!(nome(&a), vec![CCNL_NOME.to_string()]);
+        assert_eq!(a.regole(d(2026, 10, 5)).unwrap(), Regole::default());
     }
 
 }
