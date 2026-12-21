@@ -641,6 +641,8 @@ pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> Strin
         <button class=\"btn-bianco\">Scarica l'ultima da GitHub</button></form>",
         h(&crate::app::cartella(&a.percorso).display().to_string())
     );
+    let porta_scelta = h(&a.impostazione("porta_scelta").unwrap_or_default());
+    let porta_ora = h(&a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()));
     let contenuto = format!(
         "<h1>Server e backup</h1>
         <div class=\"griglia\" style=\"grid-template-columns:repeat(2,minmax(0,1fr))\">
@@ -652,6 +654,9 @@ pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> Strin
         <span class=\"sotto\" style=\"font-size:13px\">Il backup si fa anche da solo, una volta al giorno, finché il server è acceso.</span></form>
         <form class=\"azioni\" method=\"post\" action=\"/server/seconda\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Seconda cartella (es. un disco di rete nei backup aziendali)</span>
         <input name=\"cartella\" value=\"{}\" placeholder=\"es. \\\\server\\backup\\notespese\"></label><button class=\"btn-bianco\">Salva</button></form>
+        <form class=\"azioni\" method=\"post\" action=\"/server/porta\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 200px\"><span style=\"font-size:13px;font-weight:700\">Porta del server</span>
+        <input name=\"porta\" value=\"{porta_scelta}\" placeholder=\"8080\" inputmode=\"numeric\"></label><button class=\"btn-bianco\">Salva</button>
+        <span class=\"sotto\" style=\"font-size:13px\">Ora in ascolto sulla porta {porta_ora}. Vuoto = 8080. Se in azienda la porta è già usata, scegline un'altra: vale dal prossimo avvio.</span></form>
         <form class=\"azioni\" method=\"post\" action=\"/server/indirizzo\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo per i telefoni (va nel QR di attivazione)</span>
         <input name=\"indirizzo\" value=\"{}\" placeholder=\"{}\"></label><button class=\"btn-bianco\">Salva</button>
         <span class=\"sotto\" style=\"font-size:13px\">Vuoto = l'indirizzo di questo PC, trovato da solo ({}).</span></form>

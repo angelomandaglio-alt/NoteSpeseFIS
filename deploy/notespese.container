@@ -17,9 +17,11 @@ Image=ghcr.io/angelomandaglio-alt/notespese-server:latest
 AutoUpdate=registry
 # database, backup e app dei telefoni (volume con nome: niente problemi di SELinux)
 Volume=notespese-dati:/dati
-PublishPort=8080:8080/tcp
-# ricerca automatica dei telefoni in LAN (fuori sede, via WireGuard, si scrive l'indirizzo)
-PublishPort=8079:8079/udp
+# rete del server: i broadcast della ricerca dei telefoni (8079/udp) arrivano
+# e la porta scelta nella pagina «Server e backup» vale senza toccare questo file
+Network=host
+# porta: di base 8080; si sceglie nella pagina Server e backup, oppure qui:
+#Environment=NOTESPESE_PORTA=8081
 Environment=TZ=Europe/Rome
 
 [Service]

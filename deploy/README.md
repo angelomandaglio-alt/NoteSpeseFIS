@@ -11,6 +11,12 @@ Nel container tutto sta nel volume **`/dati`**.
 L'immagine la compila GitHub a ogni modifica:
 `ghcr.io/angelomandaglio-alt/notespese-server:latest`.
 
+La porta di base è la 8080. Se in azienda è già occupata, si cambia senza
+toccare il programma, in uno di questi modi:
+- nella pagina **Server e backup › Porta del server** (vale dal riavvio);
+- con `Environment=NOTESPESE_PORTA=8081` nel Quadlet;
+- con `--porta 8081` all'avvio.
+
 | Porta    | A cosa serve                                                         |
 |----------|----------------------------------------------------------------------|
 | 8080/tcp | Pagine web (amministratore, responsabili) e sincronizzazione di PC e telefoni |
@@ -22,7 +28,7 @@ L'immagine la compila GitHub a ogni modifica:
 dnf install -y podman
 useradd -m contenitori            # utente non privilegiato che fa girare i container
 loginctl enable-linger contenitori   # i suoi servizi partono all'avvio senza login
-firewall-cmd --permanent --add-port=8080/tcp --add-port=8079/udp
+firewall-cmd --permanent --add-port=8080/tcp --add-port=8079/udp   # o la porta scelta
 firewall-cmd --reload
 ```
 

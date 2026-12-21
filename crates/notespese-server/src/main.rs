@@ -39,7 +39,6 @@ fn cartella_dati() -> PathBuf {
 fn main() {
     let argomenti: Vec<String> = std::env::args().collect();
     let valore = |nome: &str| argomenti.iter().position(|a| a == nome).and_then(|i| argomenti.get(i + 1)).cloned();
-    let porta: u16 = valore("--porta").and_then(|p| p.parse().ok()).unwrap_or(8080);
     // di base aperto alla rete (telefoni sul Wi-Fi, hotspot, cavo);
     // «--solo-questo-pc» lo chiude ai soli programmi di questo PC
     let rete = !argomenti.iter().any(|a| a == "--solo-questo-pc");
@@ -58,13 +57,21 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // porta: «--porta» all'avvio, poi la variabile NOTESPESE_PORTA (container),
+    // poi quella scelta nella pagina Server e backup; di base 8080
+    let porta: u16 = valore("--porta")
+        .or_else(|| std::env::var("NOTESPESE_PORTA").ok())
+        .or_else(|| archivio.impostazione("porta_scelta"))
+        .and_then(|p| p.trim().parse().ok())
+        .filter(|p| *p > 0)
+        .unwrap_or(8080);
     // servono alla pagina degli utenti per il QR dei telefoni
     let _ = archivio.imposta("ascolto_porta", &porta.to_string());
     let _ = archivio.imposta("ascolto_rete", if rete { "1" } else { "0" });
     let ascolto = match TcpListener::bind((indirizzo_ascolto, porta)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Porta {porta} non disponibile: {e}\nForse il server è già acceso, oppure prova con --porta 8081.");
+            eprintln!("Porta {porta} non disponibile: {e}\nForse il server è già acceso, oppure la porta è usata da un altro programma: avvialo con --porta 8081 (poi la scegli nella pagina Server e backup).");
             std::process::exit(1);
         }
     };
@@ -337,6 +344,21 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Seconda cartella dei backup salvata."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
         },
+        ("POST", "/server/porta") if puo(Permesso::Server) => {
+            let p = campo("porta");
+            let p = p.trim();
+            match p.parse::<u16>() {
+                Ok(n) if n >= 1024 => match a.imposta("porta_scelta", &n.to_string()) {
+                    Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url(&format!("Porta {n} salvata: vale dal prossimo avvio del server. Riavvialo, poi usa il nuovo indirizzo nei PC e nei telefoni (la ricerca dei telefoni la trova da sola).")))),
+                    Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+                },
+                _ if p.is_empty() => match a.imposta("porta_scelta", "") {
+                    Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Porta di base (8080) dal prossimo avvio del server."))),
+                    Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+                },
+                _ => Risposta::vai(&format!("/server?errore={}", codifica_url("La porta è un numero da 1024 a 65535 (es. 8081)."))),
+            }
+        }
         ("POST", "/server/indirizzo") if puo(Permesso::Server) => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Indirizzo per i telefoni salvato."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
@@ -457,6 +479,11 @@ mod prove {
         let tel = get(porta, &format!("/utenti?codice={codice}&per=Angelo&tipo=Telefono"), "amministratore").1;
         assert!(tel.contains("<svg") && tel.contains("Inquadra il QR") && tel.contains(codice));
         assert!(get(porta, "/server", "amministratore").1.contains("Indirizzo per i telefoni"));
+        // porta scelta dalla pagina (vale dal prossimo avvio)
+        assert!(post(porta, "/server/porta", "amministratore", "porta=80").1.contains("errore="));
+        assert!(post(porta, "/server/porta", "amministratore", "porta=8081").1.contains("avviso="));
+        assert!(get(porta, "/server", "amministratore").1.contains("value=\"8081\""));
+        post(porta, "/server/porta", "amministratore", "porta=");
         assert!(notespese_core::invio::attiva_dispositivo(&url, "ABCD-EFGH", "pc-114", "FIS-PC-114").is_err());
         let (u, nome) = notespese_core::invio::attiva_dispositivo(&url, codice, "pc-114", "FIS-PC-114").unwrap();
         assert_eq!((u.as_str(), nome.as_str()), (uuid.as_str(), "Angelo Mandaglio"));
