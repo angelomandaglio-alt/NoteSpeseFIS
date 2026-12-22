@@ -576,6 +576,25 @@ mod prove {
         // con la nuova password si entra; la provvisoria non vale più
         assert!(chiedi(porta, "POST", "/entra", "", "utente=Sara+Neri&password=Cantiere%2026").contains("Location: /home"));
         assert!(chiedi(porta, "POST", "/entra", "", &format!("utente=Sara+Neri&password={}", codifica_url(&provv))).contains("sbagliati"));
+        // un utente IT (solo Utenti e dispositivi): provvisoria, cambio, poi la sua pagina
+        post(porta, "/ruoli/aggiungi", "amministratore", "nome=IT");
+        post(porta, "/ruoli/salva", "amministratore", "IT%7Cutenti=1&Amministratore%7Cutenti=1&Amministratore%7Cruoli=1&Amministratore%7Cserver=1&Responsabile%7Cnote_vedi=1&Responsabile%7Cnote_approva=1");
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Alessandro++Paina&ruolo=IT");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        let id = {
+            let j = pagina.find("Alessandro").unwrap();
+            let k = pagina[..j].rfind("/utenti?modifica=").unwrap() + 17;
+            pagina[k..].split('"').next().unwrap().to_string()
+        };
+        let r = post(porta, "/utenti/password", "amministratore", &format!("id={id}")).1;
+        let avviso = notespese_core::invio::decodifica_url(r.split("avviso=").nth(1).unwrap().split_whitespace().next().unwrap());
+        let pit = avviso.split(": ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+        let r = chiedi(porta, "POST", "/entra", "", &format!("utente=+alessandro+paina+&password={}", codifica_url(&pit)));
+        assert!(r.contains("Location: /password"), "{r}");
+        let c = format!("sessione={}", r.split("sessione=").nth(1).unwrap().split(';').next().unwrap());
+        let r = chiedi(porta, "POST", "/password", &c, &format!("attuale={}&nuova=Server%2Bsicuro1&ripeti=Server%2Bsicuro1", codifica_url(&pit)));
+        assert!(r.contains("Location: /utenti"), "{r}");
+        assert!(chiedi(porta, "GET", "/home", &c, "").contains("Location: /utenti"));
         // esci: la sessione non vale più
         chiedi(porta, "GET", "/esci", &cookie, "");
         assert!(chiedi(porta, "GET", "/home", &cookie, "").contains("type=\"password\""));

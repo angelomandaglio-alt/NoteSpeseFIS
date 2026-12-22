@@ -609,21 +609,33 @@ impl ArchivioServer {
 
     /// Accesso alle pagine con nome (o email) e password: il gettone della sessione.
     pub fn accedi(&self, chi: &str, password: &str) -> Result<(String, Utente), String> {
-        let chi = chi.split_whitespace().collect::<Vec<_>>().join(" ");
+        // nomi confrontati senza badare a maiuscole e spazi (anche quelli
+        // rimasti nel nome salvato); con due utenti omonimi vale quello della password
+        let pulito = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let chi = pulito(chi);
         let sbagliato = || "nome o password sbagliati".to_string();
-        let r = self
-            .db
-            .query("SELECT uuid,password FROM utenti WHERE attivo=1 AND (lower(nome)=lower(?1) OR (email<>'' AND lower(email)=lower(?1)))", params![chi.as_str()])?;
-        let Some(riga) = r.first() else {
+        let candidati: Vec<Utente> = self.utenti()?.into_iter().filter(|u| u.attivo && (pulito(&u.nome) == chi || (!u.email.is_empty() && pulito(&u.email) == chi))).collect();
+        if candidati.is_empty() {
+            eprintln!("Accesso non riuscito: nessun utente attivo si chiama «{chi}»");
             // stesso tempo di una password sbagliata: non si capisce se il nome esiste
             let _ = crate::password::verifica(password, &crate::password::impronta("x"));
             return Err(sbagliato());
-        };
-        let (uuid, salvata) = (s(riga, 0), s(riga, 1));
-        if salvata.is_empty() || !crate::password::verifica(password, &salvata) {
-            return Err(sbagliato());
         }
-        let u = self.utenti()?.into_iter().find(|u| u.uuid == uuid).ok_or_else(sbagliato)?;
+        let mut trovato = None;
+        for c in &candidati {
+            let r = self.db.query("SELECT password FROM utenti WHERE uuid=?1", params![c.uuid.as_str()])?;
+            let salvata = r.first().map(|r| s(r, 0)).unwrap_or_default();
+            if !salvata.is_empty() && crate::password::verifica(password, &salvata) {
+                trovato = Some(c.clone());
+                break;
+            }
+        }
+        let Some(u) = trovato else {
+            let senza = candidati.iter().all(|c| !c.ha_password);
+            eprintln!("Accesso non riuscito per «{}»: {}", candidati[0].nome, if senza { "non ha ancora una password (pagina Utenti › Password provvisoria)" } else { "password sbagliata" });
+            return Err(sbagliato());
+        };
+        let uuid = u.uuid.clone();
         let g = crate::password::gettone();
         let adesso = secondi();
         self.db.transaction(|d| {
