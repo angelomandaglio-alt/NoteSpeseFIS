@@ -168,7 +168,12 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                 Button(onClick = {
                     sincronizzo = true
                     scope.launch {
-                        val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
+                        val r = withContext(Dispatchers.IO) {
+                            Nucleo.esegui("sincronizza").also {
+                                // in ufficio: chiave del collegamento sicuro e dati del tunnel
+                                if (it.isSuccess) runCatching { Tunnel.registra() }
+                            }
+                        }
                         sincronizzo = false
                         Avvio.esitoSincro = Avvio.esito(r)
                         carica()
