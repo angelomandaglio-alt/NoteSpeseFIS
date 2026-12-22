@@ -13,19 +13,28 @@ use crate::ruoli::{Permesso, DI_SERIE};
 pub struct Ruolo {
     pub nome: String,
     pub permessi: Vec<Permesso>,
+    /// Chi è entrato (uuid e nome): firma le approvazioni.
+    pub utente: String,
+    pub chi: String,
+    /// Entrato con la password provvisoria: prima la cambia.
+    pub provvisoria: bool,
 }
 
 impl Ruolo {
     /// Dal cookie (nome del ruolo, maiuscole indifferenti); `None` se non c'è
     /// o se non può entrare in nessuna pagina (es. Tecnico).
+    #[cfg(test)]
     pub fn da_codice(a: &ArchivioServer, s: &str) -> Option<Ruolo> {
         let s = notespese_core::invio::campi_modulo(&format!("r={s}")).into_iter().next().map(|(_, v)| v).unwrap_or_default();
         let nome = a.ruoli().ok()?.into_iter().find(|r| r.eq_ignore_ascii_case(s.trim()))?;
         let permessi = a.permessi_di(&nome);
-        (!permessi.is_empty()).then_some(Ruolo { nome, permessi })
+        (!permessi.is_empty()).then_some(Ruolo { chi: nome.clone(), nome, permessi, utente: String::new(), provvisoria: false })
     }
-    pub fn codice(&self) -> String {
-        notespese_core::invio::codifica_url(&self.nome)
+    /// L'utente entrato con la sua password: il ruolo è il suo (permessi
+    /// della pagina Ruoli, sempre aggiornati). `None` se il ruolo non apre pagine.
+    pub fn di_utente(a: &ArchivioServer, u: &crate::archivio::Utente) -> Option<Ruolo> {
+        let permessi = a.permessi_di(&u.ruolo);
+        (!permessi.is_empty()).then(|| Ruolo { nome: u.ruolo.clone(), permessi, utente: u.uuid.clone(), chi: u.nome.clone(), provvisoria: u.provvisoria })
     }
     pub fn nome(&self) -> &str {
         &self.nome
@@ -202,35 +211,56 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
         &format!(
             "<div class=\"tutto\"><nav><span class=\"marchio\">FIS IMPIANTI</span><span style=\"font-size:18px;font-weight:700;padding:0 10px 12px\">Note spese</span>{menu}
             <div style=\"flex:1\"></div><div style=\"border-top:1px solid #E3E8EE;padding:12px 10px 0;display:flex;flex-direction:column;gap:2px\">
-            <span style=\"font-weight:700;font-size:14px\">{}</span><span class=\"grigio\">server di prova su questo PC</span>
+            <span style=\"font-weight:700;font-size:14px\">{}</span><span class=\"grigio\">{}</span>
+            <a class=\"voce{}\" style=\"margin-top:6px\" href=\"/password\">Cambia password</a>
             <a class=\"btn btn-bianco\" style=\"margin-top:8px;justify-content:center\" href=\"/esci\">Esci</a></div></nav>
             <main>{messaggi}{contenuto}</main></div>",
-            r.nome()
+            h(&r.chi),
+            h(r.nome()),
+            if attiva == "password" { " attiva" } else { "" }
         ),
     )
 }
 
-pub fn accesso(a: &ArchivioServer) -> String {
-    // nella prova si entra con un ruolo che può aprire almeno una pagina
-    let bottoni: String = a
-        .ruoli()
-        .unwrap_or_default()
-        .iter()
-        .filter(|r| !a.permessi_di(r).is_empty())
-        .map(|r| format!("<button class=\"btn-bianco\" name=\"ruolo\" value=\"{}\">{}</button>", h(r), h(r)))
-        .collect();
+/// Pagina di accesso: nome (o email) e password.
+pub fn accesso(errore: &str, chi: &str) -> String {
+    let errore = if errore.is_empty() { String::new() } else { format!("<div class=\"errore\">{}</div>", h(errore)) };
     pagina(
         "Accesso",
-        &r#"<div class="tutto"><div class="accesso"><div class="scheda">
+        &format!(
+            r#"<div class="tutto"><div class="accesso"><div class="scheda">
         <div><div class="marchio" style="padding:0">FIS IMPIANTI</div><h1 style="font-size:26px">Note spese · server</h1></div>
-        <p style="margin:0;color:#4A5563;line-height:1.5">Sul server vero si entra con il certificato aziendale (firma digitale). In questa prova sul PC scegli il ruolo.</p>
-        <form method="post" action="/entra" style="display:flex;flex-direction:column;gap:8px">
-        <span style="font-size:12px;font-weight:700;color:#8A5300">PROVA · entra come</span>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
-        {bottoni}
-        </div></form></div></div></div>"#
-            .replace("{bottoni}", &bottoni),
+        {errore}
+        <form method="post" action="/entra" style="display:flex;flex-direction:column;gap:12px">
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Nome e cognome, o email</span>
+        <input name="utente" value="{}" autocomplete="username" required autofocus></label>
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Password</span>
+        <input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn-verde" style="height:44px">Entra</button></form>
+        <p style="margin:0;color:#4A5563;font-size:13px;line-height:1.5">Password dimenticata? Chiedi all'amministratore una password provvisoria.</p>
+        </div></div></div>"#,
+            h(chi)
+        ),
     )
+}
+
+/// Cambio della password (obbligatorio con quella provvisoria).
+pub fn cambia_password(a: &ArchivioServer, r: Ruolo, errore: &str, avviso: &str) -> String {
+    let spiega = if r.provvisoria {
+        "<p class=\"sotto\" style=\"margin:0\"><b>Stai usando la password provvisoria:</b> scegline una tua per continuare. La sai solo tu: nel server resta solo la sua impronta.</p>"
+    } else {
+        "<p class=\"sotto\" style=\"margin:0\">La password nuova vale da subito; gli altri browser in cui eri entrato si scollegano.</p>"
+    };
+    let contenuto = format!(
+        r#"<div><h1>Cambia password</h1></div>{spiega}
+        <form class="azioni" method="post" action="/password" style="flex-direction:column;align-items:stretch;max-width:420px">
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Password attuale{}</span><input name="attuale" type="password" autocomplete="current-password" required></label>
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Password nuova (almeno 8 caratteri)</span><input name="nuova" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Ripeti la password nuova</span><input name="ripeti" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button class="btn-verde" style="height:42px">Salva la password</button></form>"#,
+        if r.provvisoria { " (la provvisoria)" } else { "" }
+    );
+    con_menu(a, r, "password", "Cambia password", avviso, errore, &contenuto)
 }
 
 fn riga_nota(n: &Nota, attesa: bool) -> String {
@@ -487,6 +517,17 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
                 "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"tipo\" value=\"Telefono\"><button style=\"height:32px;font-size:13px\">Codice per attivare il telefono</button></form>",
                 h(&u.uuid)
             );
+            // password delle pagine: solo per i ruoli che aprono pagine del server
+            let pw = if u.attivo && !a.permessi_di(&u.ruolo).is_empty() {
+                format!(
+                    "<br><span class=\"grigio\" style=\"font-size:12px\">Pagine: {}</span><form method=\"post\" action=\"/utenti/password\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">{}</button></form>",
+                    if !u.ha_password { "nessuna password" } else if u.provvisoria { "password provvisoria, da cambiare" } else { "password personale" },
+                    h(&u.uuid),
+                    if u.ha_password { "Nuova password provvisoria" } else { "Password provvisoria" }
+                )
+            } else {
+                String::new()
+            };
             format!(
                 "<tr><td style=\"width:44px\"><a href=\"/utenti?modifica={}\" title=\"Modifica l'utente\" aria-label=\"Modifica l'utente\" style=\"display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;border:1px solid #B9C0C8;border-radius:8px;background:#fff\"><svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"#1F5FA8\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 20h4L19 9l-4-4L4 16z\"></path><path d=\"M13.5 6.5l4 4\"></path></svg></a></td>
                 <td><b style=\"{}\">{}</b><br><span class=\"grigio\">{}</span><br><span class=\"grigio\">{} dati e {} foto sincronizzati</span></td><td>{}{}</td><td>{}</td><td>{}</td></tr>",
@@ -497,7 +538,7 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
                 a.conta_record(&u.uuid).0,
                 a.conta_record(&u.uuid).1,
                 h(&u.ruolo),
-                if u.attivo { "" } else { "<br><b class=\"grigio\" style=\"font-size:12px\">Disattivato</b>" },
+                format!("{}{pw}", if u.attivo { "" } else { "<br><b class=\"grigio\" style=\"font-size:12px\">Disattivato</b>" }),
                 format!("{}{attiva}", if pc.is_empty() { "<span class=\"grigio\">nessun PC attivato</span>".to_string() } else { pc }),
                 format!("{}{attiva_tel}", if tel.is_empty() { "<span class=\"grigio\">nessun telefono attivato</span>".to_string() } else { tel }),
             )

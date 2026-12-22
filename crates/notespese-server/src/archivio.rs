@@ -31,6 +31,11 @@ pub struct Utente {
     pub email: String,
     /// Spento = ha lasciato l'azienda: non entra e i suoi dispositivi sono bloccati.
     pub attivo: bool,
+    /// Ha una password per le pagine del server.
+    pub ha_password: bool,
+    /// La password è quella provvisoria data dall'amministratore: al primo
+    /// accesso si cambia.
+    pub provvisoria: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,6 +68,9 @@ pub struct ArchivioServer {
 fn s(r: &Row, i: usize) -> String {
     r[i].as_string()
 }
+
+/// Una sessione delle pagine scade dopo 10 ore senza usarle.
+const DURATA_SESSIONE: i64 = 10 * 3600;
 
 /// Secondi dal 1970 (scadenza dei codici).
 fn secondi() -> i64 {
@@ -152,6 +160,11 @@ impl ArchivioServer {
         if !colonne_utenti.iter().any(|c| c == "attivo") {
             db.batch("ALTER TABLE utenti ADD COLUMN attivo INTEGER NOT NULL DEFAULT 1")?;
         }
+        // password delle pagine (solo l'impronta) e sessioni del browser
+        if !colonne_utenti.iter().any(|c| c == "password") {
+            db.batch("ALTER TABLE utenti ADD COLUMN password TEXT NOT NULL DEFAULT ''; ALTER TABLE utenti ADD COLUMN provvisoria INTEGER NOT NULL DEFAULT 0")?;
+        }
+        db.batch("CREATE TABLE IF NOT EXISTS sessioni (gettone TEXT PRIMARY KEY, utente TEXT NOT NULL, scade INTEGER NOT NULL)")?;
         let a = ArchivioServer { db, percorso: Default::default() };
         a.crea_tabella_commesse()?;
         a.crea_tabelle_ruoli()?;
@@ -494,9 +507,17 @@ impl ArchivioServer {
     pub fn utenti(&self) -> Result<Vec<Utente>, String> {
         Ok(self
             .db
-            .query("SELECT uuid,nome,ruolo,email,attivo FROM utenti ORDER BY attivo DESC, nome", &[])?
+            .query("SELECT uuid,nome,ruolo,email,attivo,password<>'',provvisoria FROM utenti ORDER BY attivo DESC, nome", &[])?
             .iter()
-            .map(|r| Utente { uuid: s(r, 0), nome: s(r, 1), ruolo: s(r, 2), email: s(r, 3), attivo: r[4].as_i64() != 0 })
+            .map(|r| Utente {
+                uuid: s(r, 0),
+                nome: s(r, 1),
+                ruolo: s(r, 2),
+                email: s(r, 3),
+                attivo: r[4].as_i64() != 0,
+                ha_password: r[5].as_i64() != 0,
+                provvisoria: r[6].as_i64() != 0,
+            })
             .collect())
     }
 
@@ -512,7 +533,7 @@ impl ArchivioServer {
         if !self.ruoli()?.iter().any(|r| r == ruolo) {
             return Err(format!("il ruolo «{ruolo}» non c'è (pagina Ruoli)"));
         }
-        let u = Utente { uuid: notespese_core::id::nuovo(), nome: nome.to_string(), ruolo: ruolo.to_string(), email: String::new(), attivo: true };
+        let u = Utente { uuid: notespese_core::id::nuovo(), nome: nome.to_string(), ruolo: ruolo.to_string(), email: String::new(), attivo: true, ha_password: false, provvisoria: false };
         self.db.exec("INSERT INTO utenti(uuid,nome,ruolo) VALUES(?1,?2,?3)", params![&u.uuid, &u.nome, &u.ruolo])?;
         // le commesse del server arrivano anche a lui
         self.commesse_a_utente(&u.uuid)?;
@@ -556,14 +577,123 @@ impl ArchivioServer {
             d.exec("UPDATE utenti SET nome=?2, email=?3, ruolo=?4, attivo=?5 WHERE uuid=?1", params![utente, nome.as_str(), email, ruolo, attivo])?;
             if !attivo {
                 d.exec("UPDATE dispositivi SET bloccato=1 WHERE utente=?1", params![utente])?;
+                d.exec("DELETE FROM sessioni WHERE utente=?1", params![utente])?;
             }
             Ok(())
         })?;
-        Ok(Utente { uuid: utente.to_string(), nome, ruolo: ruolo.to_string(), email: email.to_string(), attivo })
+        Ok(Utente { uuid: utente.to_string(), nome, ruolo: ruolo.to_string(), email: email.to_string(), attivo, ..prima })
     }
 
     fn dispositivo_da_riga(r: &Row) -> Dispositivo {
         Dispositivo { uuid: s(r, 0), utente: s(r, 1), tipo: s(r, 2), bloccato: r[3].as_i64() != 0, attivato: s(r, 4), ultima_sync: s(r, 5), nome: s(r, 6) }
+    }
+
+    // ---- password e sessioni delle pagine ----
+
+    /// Dà all'utente una password provvisoria (la dice l'amministratore): la
+    /// cambierà al primo accesso. Chiude le sue sessioni aperte.
+    pub fn password_provvisoria(&self, utente: &str) -> Result<(Utente, String), String> {
+        let u = self.utenti()?.into_iter().find(|u| u.uuid == utente).ok_or("utente non trovato")?;
+        if !u.attivo {
+            return Err(format!("{} è disattivato: prima riattivalo (matita)", u.nome));
+        }
+        let p = crate::password::provvisoria();
+        let h = crate::password::impronta(&p);
+        self.db.transaction(|d| {
+            d.exec("UPDATE utenti SET password=?2, provvisoria=1 WHERE uuid=?1", params![utente, h.as_str()])?;
+            d.exec("DELETE FROM sessioni WHERE utente=?1", params![utente])?;
+            Ok(())
+        })?;
+        Ok((u, p))
+    }
+
+    /// Accesso alle pagine con nome (o email) e password: il gettone della sessione.
+    pub fn accedi(&self, chi: &str, password: &str) -> Result<(String, Utente), String> {
+        let chi = chi.split_whitespace().collect::<Vec<_>>().join(" ");
+        let sbagliato = || "nome o password sbagliati".to_string();
+        let r = self
+            .db
+            .query("SELECT uuid,password FROM utenti WHERE attivo=1 AND (lower(nome)=lower(?1) OR (email<>'' AND lower(email)=lower(?1)))", params![chi.as_str()])?;
+        let Some(riga) = r.first() else {
+            // stesso tempo di una password sbagliata: non si capisce se il nome esiste
+            let _ = crate::password::verifica(password, &crate::password::impronta("x"));
+            return Err(sbagliato());
+        };
+        let (uuid, salvata) = (s(riga, 0), s(riga, 1));
+        if salvata.is_empty() || !crate::password::verifica(password, &salvata) {
+            return Err(sbagliato());
+        }
+        let u = self.utenti()?.into_iter().find(|u| u.uuid == uuid).ok_or_else(sbagliato)?;
+        let g = crate::password::gettone();
+        let adesso = secondi();
+        self.db.transaction(|d| {
+            d.exec("DELETE FROM sessioni WHERE scade<?1", params![adesso])?;
+            d.exec("INSERT INTO sessioni(gettone,utente,scade) VALUES(?1,?2,?3)", params![g.as_str(), uuid.as_str(), adesso + DURATA_SESSIONE])?;
+            Ok(())
+        })?;
+        Ok((g, u))
+    }
+
+    /// Chi è collegato con quel gettone (sessione valida e utente attivo).
+    /// La sessione si allunga a ogni pagina: scade dopo 10 ore ferma.
+    pub fn sessione(&self, gettone: &str) -> Option<Utente> {
+        if gettone.len() != 64 {
+            return None;
+        }
+        let adesso = secondi();
+        let r = self.db.query("SELECT utente FROM sessioni WHERE gettone=?1 AND scade>=?2", params![gettone, adesso]).ok()?;
+        let uuid = s(r.first()?, 0);
+        let u = self.utenti().ok()?.into_iter().find(|u| u.uuid == uuid && u.attivo)?;
+        let _ = self.db.exec("UPDATE sessioni SET scade=?2 WHERE gettone=?1", params![gettone, adesso + DURATA_SESSIONE]);
+        Some(u)
+    }
+
+    pub fn esci(&self, gettone: &str) {
+        let _ = self.db.exec("DELETE FROM sessioni WHERE gettone=?1", params![gettone]);
+    }
+
+    /// Cambio della password da parte dell'utente: serve quella attuale
+    /// (anche se provvisoria). Le altre sue sessioni si chiudono.
+    pub fn cambia_password(&self, utente: &str, attuale: &str, nuova: &str, ripeti: &str, gettone: &str) -> Result<(), String> {
+        let r = self.db.query("SELECT password FROM utenti WHERE uuid=?1", params![utente])?;
+        let salvata = r.first().map(|r| s(r, 0)).unwrap_or_default();
+        if !crate::password::verifica(attuale, &salvata) {
+            return Err("la password attuale non è giusta".into());
+        }
+        if nuova != ripeti {
+            return Err("le due password nuove non sono uguali".into());
+        }
+        crate::password::controlla_nuova(nuova)?;
+        if nuova == attuale {
+            return Err("scegli una password diversa da quella attuale".into());
+        }
+        let h = crate::password::impronta(nuova);
+        self.db.transaction(|d| {
+            d.exec("UPDATE utenti SET password=?2, provvisoria=0 WHERE uuid=?1", params![utente, h.as_str()])?;
+            d.exec("DELETE FROM sessioni WHERE utente=?1 AND gettone<>?2", params![utente, gettone])?;
+            Ok(())
+        })
+    }
+
+    /// Primo avvio (nessuno ha ancora una password per le pagine): una
+    /// password provvisoria a chi gestisce gli utenti, da leggere nella
+    /// finestra (o nel log) del server. Se non c'è nessuno, si crea
+    /// l'utente «Amministratore».
+    pub fn primo_accesso(&self) -> Result<Option<(String, String)>, String> {
+        let utenti = self.utenti()?;
+        if utenti.iter().any(|u| u.attivo && u.ha_password) {
+            return Ok(None);
+        }
+        let gestisce = |u: &Utente| u.attivo && self.permessi_di(&u.ruolo).contains(&crate::ruoli::Permesso::Utenti);
+        let uuid = match utenti.iter().find(|u| gestisce(u)) {
+            Some(u) => u.uuid.clone(),
+            None => {
+                let nome = if utenti.iter().any(|u| u.nome.eq_ignore_ascii_case("Amministratore")) { "Amministratore del server" } else { "Amministratore" };
+                self.nuovo_utente(nome, "Amministratore")?.uuid
+            }
+        };
+        let (u, p) = self.password_provvisoria(&uuid)?;
+        Ok(Some((u.nome, p)))
     }
 
     /// Codice per attivare un dispositivo dell'utente: vale 10 minuti e una volta.

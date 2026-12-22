@@ -17,6 +17,7 @@ mod backup;
 mod commesse;
 mod http;
 mod pagine;
+mod password;
 mod ruoli;
 
 use std::net::{TcpListener, TcpStream};
@@ -57,6 +58,20 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // password dimenticata da tutti: «--password-provvisoria "Nome Cognome"»
+    // dà una provvisoria a quell'utente e chiude (il server può restare acceso)
+    if let Some(nome) = valore("--password-provvisoria") {
+        let u = archivio.utenti().unwrap_or_default().into_iter().find(|u| u.nome.eq_ignore_ascii_case(nome.trim()) || u.email.eq_ignore_ascii_case(nome.trim()));
+        match u.map(|u| archivio.password_provvisoria(&u.uuid)) {
+            Some(Ok((u, p))) => {
+                println!("Password provvisoria di {}: {p}", u.nome);
+                std::process::exit(0);
+            }
+            Some(Err(e)) => eprintln!("{e}"),
+            None => eprintln!("Utente «{nome}» non trovato."),
+        }
+        std::process::exit(1);
+    }
     // porta: «--porta» all'avvio, poi la variabile NOTESPESE_PORTA (container),
     // poi quella scelta nella pagina Server e backup; di base 8080
     let porta: u16 = valore("--porta")
@@ -75,6 +90,18 @@ fn main() {
             std::process::exit(1);
         }
     };
+    // primo avvio: nessuno ha la password delle pagine
+    match archivio.primo_accesso() {
+        Ok(Some((nome, p))) => {
+            println!("==============================================================");
+            println!(" PRIMO ACCESSO alle pagine del server");
+            println!(" Utente:   {nome}");
+            println!(" Password: {p}   (provvisoria: al primo accesso la cambi)");
+            println!("==============================================================");
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("Primo accesso non preparato: {e}"),
+    }
     let indirizzo = format!("http://localhost:{porta}");
     println!("Note Spese FIS · server di prova");
     println!("Pagine:   {indirizzo}");
@@ -213,22 +240,59 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             };
         }
         ("POST", "/entra") => {
-            return match Ruolo::da_codice(a, &campo("ruolo")) {
-                Some(ruolo) => Risposta::vai(ruolo.prima_pagina()).con_cookie("ruolo", &ruolo.codice()),
-                None => Risposta::vai("/"),
+            let chi = campo("utente");
+            return match a.accedi(&chi, &campo("password")) {
+                Ok((gettone, u)) => match Ruolo::di_utente(a, &u) {
+                    Some(ruolo) => Risposta::vai(if u.provvisoria { "/password" } else { ruolo.prima_pagina() }).con_cookie("sessione", &gettone),
+                    None => {
+                        a.esci(&gettone);
+                        Risposta::html(pagine::accesso(&format!("Il ruolo «{}» non apre pagine del server (pagina Ruoli).", u.ruolo), &chi))
+                    }
+                },
+                Err(e) => {
+                    // un attimo di attesa: chi prova password a caso va piano
+                    std::thread::sleep(Duration::from_millis(700));
+                    Risposta::html(pagine::accesso(&e, &chi))
+                }
             };
         }
-        ("GET", "/esci") => return Risposta::vai("/").con_cookie("ruolo", ""),
+        ("GET", "/esci") => {
+            if let Some(g) = r.cookie("sessione") {
+                a.esci(&g);
+            }
+            return Risposta::vai("/").con_cookie("sessione", "");
+        }
         _ => {}
     }
-    // ---- pagine: serve l'accesso ----
-    let Some(ruolo) = r.cookie("ruolo").and_then(|c| Ruolo::da_codice(a, &c)) else {
-        return Risposta::html(pagine::accesso(a));
+    // ---- pagine: serve l'accesso (nome e password) ----
+    let gettone = r.cookie("sessione").unwrap_or_default();
+    let ruolo = a.sessione(&gettone).and_then(|u| Ruolo::di_utente(a, &u));
+    // nelle prove automatiche si entra anche con il solo ruolo
+    #[cfg(test)]
+    let ruolo = ruolo.or_else(|| r.cookie("ruolo").and_then(|c| Ruolo::da_codice(a, &c)));
+    let Some(ruolo) = ruolo else {
+        return Risposta::html(pagine::accesso("", ""));
     };
-    let chi = ruolo.nome().to_string();
+    // con la password provvisoria si può solo cambiarla
+    if ruolo.provvisoria && r.percorso != "/password" {
+        return Risposta::vai("/password");
+    }
+    let chi = ruolo.chi.clone();
     let chi = chi.as_str();
     let puo = |p: Permesso| ruolo.puo(p);
     match (r.metodo.as_str(), r.percorso.as_str()) {
+        ("GET", "/password") => Risposta::html(pagine::cambia_password(a, ruolo.clone(), &r.param("errore"), &r.param("avviso"))),
+        ("POST", "/password") => match a.cambia_password(&ruolo.utente, &campo("attuale"), &campo("nuova"), &campo("ripeti"), &gettone) {
+            Ok(()) => Risposta::vai(&format!("{}?avviso={}", ruolo.prima_pagina(), codifica_url("Password cambiata."))),
+            Err(e) => Risposta::vai(&format!("/password?errore={}", codifica_url(&e))),
+        },
+        ("POST", "/utenti/password") if puo(Permesso::Utenti) => match a.password_provvisoria(&campo("id")) {
+            Ok((u, p)) => Risposta::vai(&format!(
+                "/utenti?avviso={}",
+                codifica_url(&format!("Password provvisoria di {}: {p}  — dagliela tu (non si vedrà più); al primo accesso ne sceglie una sua.", u.nome))
+            )),
+            Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+        },
         ("GET", "/") => Risposta::vai(ruolo.prima_pagina()),
         // le note spese solo a chi ha un permesso sulle note (non, ad esempio, all'IT)
         ("GET", "/home" | "/nota" | "/nota/pdf") if !ruolo.vede_note() => Risposta::vai(ruolo.prima_pagina()),
@@ -462,6 +526,77 @@ mod prove {
         (codice, r)
     }
 
+    /// Richiesta con un cookie qualsiasi (sessione vera, senza la scorciatoia del ruolo).
+    fn chiedi(porta: u16, metodo: &str, percorso: &str, cookie: &str, corpo: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", porta)).unwrap();
+        write!(s, "{metodo} {percorso} HTTP/1.1\r\nHost: x\r\nCookie: {cookie}\r\nContent-Length: {}\r\n\r\n{corpo}", corpo.len()).unwrap();
+        let mut r = String::new();
+        s.read_to_string(&mut r).unwrap();
+        r
+    }
+
+    #[test]
+    fn password_delle_pagine() {
+        let porta = avvia();
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Sara+Neri&ruolo=Responsabile");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        assert!(pagina.contains("nessuna password"), "{pagina}");
+        let id = {
+            let j = pagina.find("Sara Neri").unwrap();
+            let k = pagina[..j].rfind("/utenti?modifica=").unwrap() + 17;
+            pagina[k..].split('"').next().unwrap().to_string()
+        };
+        // l'amministratore dà la provvisoria: si vede una volta sola nell'avviso
+        let r = post(porta, "/utenti/password", "amministratore", &format!("id={id}")).1;
+        let avviso = notespese_core::invio::decodifica_url(r.split("avviso=").nth(1).unwrap().split_whitespace().next().unwrap());
+        let provv = avviso.split(": ").nth(1).unwrap().split_whitespace().next().unwrap().to_string();
+        assert_eq!(provv.len(), 9, "{avviso}");
+        // password sbagliata: non entra
+        let r = chiedi(porta, "POST", "/entra", "", "utente=Sara+Neri&password=sbagliata");
+        assert!(r.contains("nome o password sbagliati") && !r.contains("sessione="));
+        // giusta: entra, ma prima deve cambiarla
+        let r = chiedi(porta, "POST", "/entra", "", &format!("utente=sara+neri&password={}", codifica_url(&provv)));
+        assert!(r.contains("Location: /password"), "{r}");
+        let gettone = r.split("sessione=").nth(1).unwrap().split(';').next().unwrap().to_string();
+        let cookie = format!("sessione={gettone}");
+        assert!(chiedi(porta, "GET", "/home", &cookie, "").contains("Location: /password"));
+        let r = chiedi(porta, "POST", "/password", &cookie, &format!("attuale={}&nuova=corta&ripeti=corta", codifica_url(&provv)));
+        assert!(r.contains("errore="));
+        let r = chiedi(porta, "POST", "/password", &cookie, &format!("attuale={}&nuova=Cantiere%2026&ripeti=Cantiere%2026", codifica_url(&provv)));
+        assert!(r.contains("Location: /home"), "{r}");
+        let home = chiedi(porta, "GET", "/home", &cookie, "");
+        assert!(home.contains("Sara Neri") && home.contains("Note da approvare"), "{home}");
+        // con la nuova password si entra; la provvisoria non vale più
+        assert!(chiedi(porta, "POST", "/entra", "", "utente=Sara+Neri&password=Cantiere%2026").contains("Location: /home"));
+        assert!(chiedi(porta, "POST", "/entra", "", &format!("utente=Sara+Neri&password={}", codifica_url(&provv))).contains("sbagliati"));
+        // esci: la sessione non vale più
+        chiedi(porta, "GET", "/esci", &cookie, "");
+        assert!(chiedi(porta, "GET", "/home", &cookie, "").contains("type=\"password\""));
+        // un gettone inventato non entra
+        assert!(chiedi(porta, "GET", "/utenti", &format!("sessione={}", "a".repeat(64)), "").contains("type=\"password\""));
+    }
+
+    #[test]
+    fn primo_accesso_e_tecnici() {
+        let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
+        // nessuno: si crea l'Amministratore con la provvisoria
+        let (nome, p) = a.primo_accesso().unwrap().unwrap();
+        assert_eq!(nome, "Amministratore");
+        assert!(a.accedi("amministratore", &p).is_ok());
+        assert!(a.primo_accesso().unwrap().is_none(), "una volta sola");
+        // un tecnico con la password non apre pagine (il ruolo non ne ha)
+        let t = a.nuovo_utente("Mario Rossi", "Tecnico").unwrap();
+        let (_, pt) = a.password_provvisoria(&t.uuid).unwrap();
+        let (_, u) = a.accedi("Mario Rossi", &pt).unwrap();
+        assert!(pagine::Ruolo::di_utente(&a, &u).is_none());
+        // disattivato: la sessione cade
+        let (g, _) = a.accedi("Mario Rossi", &pt).unwrap();
+        assert!(a.sessione(&g).is_some());
+        a.modifica_utente(&t.uuid, "Mario Rossi", "", "Tecnico", false).unwrap();
+        assert!(a.sessione(&g).is_none());
+        assert!(a.accedi("Mario Rossi", &pt).is_err());
+    }
+
     #[test]
     fn dal_pc_al_rimborso() {
         let porta = avvia();
@@ -509,7 +644,7 @@ mod prove {
         // il PC invia
         notespese_core::invio::invia_nota(&url, &nota).unwrap();
         // senza accesso: pagina di accesso
-        assert!(get(porta, "/home", "").1.contains("entra come"));
+        assert!(get(porta, "/home", "").1.contains("type=\"password\""), "senza accesso: nome e password");
         // il responsabile la vede, con il testo protetto
         let (c, home) = get(porta, "/home", "responsabile");
         assert_eq!(c, 200);

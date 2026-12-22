@@ -47,6 +47,21 @@ Poi, dal browser: `http://<ip-del-server>:8080`.
 Aggiornamenti: `podman auto-update`. Per farlo in automatico:
 `systemctl --user enable --now podman-auto-update.timer`.
 
+## Primo accesso e password
+
+Nelle pagine si entra con **nome (o email) e password personale**.
+
+- Al primo avvio della versione con le password, se nessuno ne ha ancora
+  una, il server stampa nel log una **password provvisoria** per chi
+  gestisce gli utenti (o crea l'utente «Amministratore»). Si legge con
+  `journalctl --user -u notespese | grep -A3 "PRIMO ACCESSO"`.
+- Al primo accesso la provvisoria si cambia.
+- Le password degli altri le dà l'amministratore: pagina **Utenti ›
+  Password provvisoria**. Il server salva solo l'impronta (PBKDF2), mai la
+  password.
+- Password dimenticata da tutti gli amministratori:
+  `podman exec notespese notespese-server --db /dati/notespese-server.db --password-provvisoria "Nome Cognome"`
+
 ## 3. Portare i dati dal PC Windows
 
 1. Sul PC spegni il server. I dati sono in
