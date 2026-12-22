@@ -259,7 +259,11 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
     if primo {
         if r.metodo == "POST" && r.percorso == "/primo" {
             return match a.primo_accesso(&campo("utente"), &campo("nome"), &campo("nuova"), &campo("ripeti")) {
-                Ok((gettone, _)) => Risposta::vai("/utenti?avviso=Benvenuto%3A%20ora%20dai%20le%20password%20provvisorie%20agli%20altri%20(pulsante%20nella%20riga%20dell%27utente).").con_cookie("sessione", &gettone),
+                Ok((gettone, u)) => Risposta::vai(&format!(
+                    "/utenti?avviso={}",
+                    codifica_url(&format!("Benvenuto {}: d'ora in poi entri scrivendo «{}» e la tua password. Ora dai le password provvisorie agli altri (pulsante nella riga dell'utente).", u.nome, u.nome))
+                ))
+                .con_cookie("sessione", &gettone),
                 Err(e) => Risposta::html(pagine::primo_accesso(&a.candidati_primo_accesso(), &e)),
             };
         }
@@ -591,6 +595,13 @@ mod prove {
         let r = chiedi(porta, "POST", "/primo", "", "utente=&nome=Altro&nuova=Cantiere%2026&ripeti=Cantiere%2026");
         assert!(!r.contains("sessione=") && r.contains("type=\"password\""));
         assert!(chiedi(porta, "POST", "/entra", "", "utente=Angelo+Mandaglio&password=Cantiere%2026").contains("Location: /home"));
+        // il nome scritto vale più dell'elenco (che parte dal primo della lista)
+        let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
+        let primo = a.nuovo_utente("Amministratore", "Amministratore").unwrap();
+        a.nuovo_utente("Angelo Mandaglio", "Amministratore").unwrap();
+        let (_, u) = a.primo_accesso(&primo.uuid, "angelo  mandaglio", "Cantiere 2026", "Cantiere 2026").unwrap();
+        assert_eq!(u.nome, "Angelo Mandaglio");
+        assert!(a.accedi("Angelo Mandaglio", "Cantiere 2026").is_ok());
 
         let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
         assert!(a.serve_primo_accesso());

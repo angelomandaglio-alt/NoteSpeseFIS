@@ -702,8 +702,16 @@ impl ArchivioServer {
             return Err("le due password non sono uguali".into());
         }
         crate::password::controlla_nuova(nuova)?;
-        let u = if utente.is_empty() {
-            self.nuovo_utente(nome_nuovo, "Amministratore")?
+        // il nome scritto vale più della scelta nell'elenco (che parte dal primo)
+        let nome_nuovo = nome_nuovo.split_whitespace().collect::<Vec<_>>().join(" ");
+        let u = if !nome_nuovo.is_empty() {
+            match self.utenti()?.into_iter().find(|u| u.attivo && u.nome.eq_ignore_ascii_case(&nome_nuovo)) {
+                Some(u) if self.permessi_di(&u.ruolo).contains(&crate::ruoli::Permesso::Utenti) => u,
+                Some(u) => return Err(format!("{} c'è già, con il ruolo {} che non gestisce gli utenti: scegli un amministratore nell'elenco", u.nome, u.ruolo)),
+                None => self.nuovo_utente(&nome_nuovo, "Amministratore")?,
+            }
+        } else if utente.is_empty() {
+            return Err("scrivi il tuo nome e cognome".into());
         } else {
             self.candidati_primo_accesso().into_iter().find(|u| u.uuid == utente).ok_or("scegli chi è l'amministratore")?
         };

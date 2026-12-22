@@ -232,7 +232,8 @@ pub fn primo_accesso(candidati: &[crate::archivio::Utente], errore: &str) -> Str
         let opzioni: String = candidati.iter().map(|u| format!("<option value=\"{}\">{} ({})</option>", h(&u.uuid), h(&u.nome), h(&u.ruolo))).collect();
         format!(
             r#"<label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Chi sei</span>
-        <select name="utente">{opzioni}<option value="">Un altro: nuovo amministratore (scrivi il nome qui sotto)</option></select></label>"#
+        <select name="utente">{opzioni}<option value="">Un altro: nuovo amministratore (scrivi il nome qui sotto)</option></select></label>
+        <span style="font-size:13px;color:#4A5563;margin-top:-6px">Se scrivi il nome qui sotto, vale il nome scritto.</span>"#
         )
     };
     pagina(
@@ -252,7 +253,7 @@ pub fn primo_accesso(candidati: &[crate::archivio::Utente], errore: &str) -> Str
         <input name="ripeti" type="password" autocomplete="new-password" minlength="8" required></label>
         <button class="btn-verde" style="height:44px">Salva ed entra</button></form>
         </div></div></div>"#,
-            if candidati.is_empty() { "" } else { " (solo per un amministratore nuovo)" }
+            if candidati.is_empty() { "" } else { " (con questo entrerai)" }
         ),
     )
 }
@@ -272,7 +273,7 @@ pub fn accesso(errore: &str, chi: &str) -> String {
         <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Password</span>
         <input name="password" type="password" autocomplete="current-password" required></label>
         <button class="btn-verde" style="height:44px">Entra</button></form>
-        <p style="margin:0;color:#4A5563;font-size:13px;line-height:1.5">Password dimenticata? Chiedi all'amministratore una password provvisoria.</p>
+        <p style="margin:0;color:#4A5563;font-size:13px;line-height:1.5">Il nome va scritto come nella pagina Utenti (maiuscole e spazi non contano). Password dimenticata? Chiedi all'amministratore una password provvisoria.</p>
         </div></div></div>"#,
             h(chi)
         ),
