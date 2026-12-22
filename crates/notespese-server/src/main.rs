@@ -182,6 +182,14 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::testo(403, &e),
             };
         }
+        // collegamento sicuro: il telefono manda la sua chiave pubblica WireGuard
+        ("POST", "/api/wireguard") => {
+            return match a.registra_wireguard(&campo("utente"), &campo("dispositivo"), &campo("pubblica")) {
+                Ok(Some(c)) => Risposta::testo(200, &c.codifica()),
+                Ok(None) => Risposta::testo(200, "nessuno"),
+                Err(e) => Risposta::testo(403, &e),
+            };
+        }
         ("POST", "/api/attiva") => {
             return match a.attiva(&campo("codice"), &campo("dispositivo"), &campo("nome")) {
                 Ok(u) => Risposta::testo(200, &format!("{}\t{}", u.uuid, u.nome)),
@@ -339,14 +347,14 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         }
         ("GET", "/archivio") if puo(Permesso::NoteVedi) => Risposta::html(pagine::archivio(a, ruolo.clone(), &r.param("filtro"))),
         ("GET", "/utenti") if puo(Permesso::Utenti) => {
-            Risposta::html(pagine::utenti(a, ruolo.clone(), &r.param("modifica"), &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per"), &r.param("tipo")))
+            Risposta::html(pagine::utenti(a, ruolo.clone(), &r.param("modifica"), &r.param("avviso"), &r.param("errore"), &r.param("codice"), &r.param("per"), &r.param("tipo"), &r.param("id")))
         }
         ("POST", "/utenti/codice") if puo(Permesso::Utenti) => {
             let id = campo("id");
             let nome = a.utenti().unwrap_or_default().into_iter().find(|u| u.uuid == id).map(|u| u.nome).unwrap_or_default();
             let tipo = if campo("tipo") == "Telefono" { "Telefono" } else { "PC" };
             match a.crea_codice(&id, tipo) {
-                Ok(c) => Risposta::vai(&format!("/utenti?codice={}&per={}&tipo={tipo}", codifica_url(&c), codifica_url(&nome))),
+                Ok(c) => Risposta::vai(&format!("/utenti?codice={}&per={}&tipo={tipo}&id={}", codifica_url(&c), codifica_url(&nome), codifica_url(&id))),
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
@@ -430,6 +438,10 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 _ => Risposta::vai(&format!("/server?errore={}", codifica_url("La porta è un numero da 1024 a 65535 (es. 8081)."))),
             }
         }
+        ("POST", "/server/wireguard") if puo(Permesso::Server) => match a.salva_wireguard(&campo("endpoint"), &campo("chiave"), &campo("reti"), &campo("pool")) {
+            Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Collegamento sicuro salvato: i telefoni lo ricevono alla prossima sincronizzazione in ufficio."))),
+            Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
+        },
         ("POST", "/server/indirizzo") if puo(Permesso::Server) => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Indirizzo per i telefoni salvato."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
@@ -438,10 +450,29 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Ruolo salvato."))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
         },
+        ("POST", "/dispositivi/wireguard") if puo(Permesso::Utenti) => {
+            let aggiunto = campo("aggiunto") == "1";
+            match a.segna_wireguard(&campo("id"), aggiunto) {
+                Ok(()) => Risposta::vai(&format!(
+                    "/utenti?avviso={}",
+                    codifica_url(if aggiunto { "Telefono segnato come aggiunto al WireGuard: fuori sede si collega." } else { "Telefono segnato come tolto dal WireGuard." })
+                )),
+                Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+            }
+        }
         ("POST", "/dispositivi/blocca") if puo(Permesso::Utenti) => {
             let blocca = campo("blocca") == "1";
+            let vpn = a.dispositivo(&campo("id")).ok().flatten().filter(|d| blocca && d.wg_aggiunto);
+            if vpn.is_some() {
+                let _ = a.segna_wireguard(&campo("id"), false);
+            }
+            let testo = match (&vpn, blocca) {
+                (Some(d), _) => format!("Dispositivo bloccato. Togli anche il suo peer dal WireGuard (indirizzo {}, impronta {}): da fuori sede non deve più entrare.", d.wg_ip, notespese_core::wireguard::impronta_chiave(&d.wg_pubblica)),
+                (None, true) => "Dispositivo bloccato.".to_string(),
+                (None, false) => "Dispositivo sbloccato.".to_string(),
+            };
             match a.blocca(&campo("id"), blocca) {
-                Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(if blocca { "Dispositivo bloccato." } else { "Dispositivo sbloccato." }))),
+                Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(&testo))),
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
@@ -600,6 +631,44 @@ mod prove {
         assert!(chiedi(porta, "GET", "/home", &cookie, "").contains("type=\"password\""));
         // un gettone inventato non entra
         assert!(chiedi(porta, "GET", "/utenti", &format!("sessione={}", "a".repeat(64)), "").contains("type=\"password\""));
+    }
+
+    #[test]
+    fn pagine_del_collegamento_sicuro() {
+        let porta = avvia();
+        let url = format!("http://127.0.0.1:{porta}");
+        let k = "YhcMTe93x1gGRoieHCiKkzC0t9O46Tj8bKjFi7HoViM=";
+        // dati del WireGuard nella pagina Server e backup
+        let r = post(porta, "/server/wireguard", "amministratore", &format!("endpoint=vpn.fis.it%3A51820&chiave={}&reti=168.68.88.0%2F24&pool=10.10.1.20-10.10.1.99", codifica_url(k))).1;
+        assert!(r.contains("avviso="), "{r}");
+        assert!(get(porta, "/server", "amministratore").1.contains("vpn.fis.it:51820"));
+        // telefono attivato con il QR (pagina con il conto alla rovescia)
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Angelo+Mandaglio&ruolo=Tecnico");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        let id = {
+            let j = pagina.find("Angelo Mandaglio").unwrap();
+            let k = pagina[..j].rfind("/utenti?modifica=").unwrap() + 17;
+            pagina[k..].split('"').next().unwrap().to_string()
+        };
+        let r = post(porta, "/utenti/codice", "amministratore", &format!("id={id}&tipo=Telefono")).1;
+        let dove = r.lines().find(|l| l.starts_with("Location: ")).unwrap().trim_start_matches("Location: ").trim().to_string();
+        let pagina = get(porta, &dove, "amministratore").1;
+        assert!(pagina.contains("Scade tra") && pagina.contains("Nuovo QR"), "{pagina}");
+        let codice = notespese_core::invio::decodifica_url(dove.split("codice=").nth(1).unwrap().split('&').next().unwrap());
+        let (utente, _) = notespese_core::invio::attiva_dispositivo(&url, &codice, "tel-prova", "Samsung A54").unwrap();
+        // il telefono manda la chiave pubblica e riceve il tunnel
+        let c = notespese_core::wireguard::registra(&url, &utente, "tel-prova", k).unwrap().unwrap();
+        assert_eq!(c.ip, "10.10.1.20");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        assert!(pagina.contains("VPN da aggiungere") && pagina.contains("AllowedIPs = 10.10.1.20/32") && pagina.contains(&notespese_core::wireguard::impronta_chiave(k)), "{pagina}");
+        // aggiunto, poi bloccato: ricorda di togliere il peer
+        let tel = pagina.split("action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"id\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        post(porta, "/dispositivi/wireguard", "amministratore", &format!("id={tel}&aggiunto=1"));
+        assert!(notespese_core::wireguard::registra(&url, &utente, "tel-prova", k).unwrap().unwrap().aggiunto);
+        let r = post(porta, "/dispositivi/blocca", "amministratore", &format!("id={tel}&blocca=1")).1;
+        assert!(notespese_core::invio::decodifica_url(&r).contains("Togli anche il suo peer"), "{r}");
+        // un telefono sconosciuto non riceve niente
+        assert!(notespese_core::wireguard::registra(&url, &utente, "altro", k).is_err());
     }
 
     #[test]

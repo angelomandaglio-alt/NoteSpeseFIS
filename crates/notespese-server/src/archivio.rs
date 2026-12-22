@@ -49,6 +49,11 @@ pub struct Dispositivo {
     pub bloccato: bool,
     pub attivato: String,
     pub ultima_sync: String,
+    /// Collegamento sicuro (telefoni): chiave pubblica WireGuard del
+    /// telefono, il suo indirizzo nel tunnel e se il peer è già nel WireGuard.
+    pub wg_pubblica: String,
+    pub wg_ip: String,
+    pub wg_aggiunto: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -71,6 +76,17 @@ fn s(r: &Row, i: usize) -> String {
 
 /// Una sessione delle pagine scade dopo 10 ore senza usarle.
 const DURATA_SESSIONE: i64 = 10 * 3600;
+
+/// Quanto vale un codice di attivazione: il QR del telefono 30 secondi (si
+/// inquadra subito), quello del PC 10 minuti (si ricopia a mano).
+fn durata_codice(tipo: &str) -> i64 {
+    if tipo == "Telefono" {
+        // 30 a schermo più qualche secondo per la rete
+        35
+    } else {
+        600
+    }
+}
 
 /// Secondi dal 1970 (scadenza dei codici).
 fn secondi() -> i64 {
@@ -165,6 +181,15 @@ impl ArchivioServer {
             db.batch("ALTER TABLE utenti ADD COLUMN password TEXT NOT NULL DEFAULT ''; ALTER TABLE utenti ADD COLUMN provvisoria INTEGER NOT NULL DEFAULT 0")?;
         }
         db.batch("CREATE TABLE IF NOT EXISTS sessioni (gettone TEXT PRIMARY KEY, utente TEXT NOT NULL, scade INTEGER NOT NULL)")?;
+        // collegamento sicuro dei telefoni (WireGuard)
+        let colonne_disp: Vec<String> = db.query("PRAGMA table_info(dispositivi)", &[])?.iter().map(|r| r[1].as_string()).collect();
+        if !colonne_disp.iter().any(|c| c == "wg_pubblica") {
+            db.batch(
+                "ALTER TABLE dispositivi ADD COLUMN wg_pubblica TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE dispositivi ADD COLUMN wg_ip TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE dispositivi ADD COLUMN wg_aggiunto INTEGER NOT NULL DEFAULT 0",
+            )?;
+        }
         let a = ArchivioServer { db, percorso: Default::default() };
         a.crea_tabella_commesse()?;
         a.crea_tabelle_ruoli()?;
@@ -585,7 +610,18 @@ impl ArchivioServer {
     }
 
     fn dispositivo_da_riga(r: &Row) -> Dispositivo {
-        Dispositivo { uuid: s(r, 0), utente: s(r, 1), tipo: s(r, 2), bloccato: r[3].as_i64() != 0, attivato: s(r, 4), ultima_sync: s(r, 5), nome: s(r, 6) }
+        Dispositivo {
+            uuid: s(r, 0),
+            utente: s(r, 1),
+            tipo: s(r, 2),
+            bloccato: r[3].as_i64() != 0,
+            attivato: s(r, 4),
+            ultima_sync: s(r, 5),
+            nome: s(r, 6),
+            wg_pubblica: s(r, 7),
+            wg_ip: s(r, 8),
+            wg_aggiunto: r[9].as_i64() != 0,
+        }
     }
 
     // ---- password e sessioni delle pagine ----
@@ -742,9 +778,89 @@ impl ArchivioServer {
         let codice = notespese_core::id::codice_breve();
         self.db.exec(
             "INSERT INTO codici_attivazione(codice,utente,tipo,scade) VALUES(?1,?2,?3,?4)",
-            params![&codice, utente, tipo, secondi() + 600],
+            params![&codice, utente, tipo, secondi() + durata_codice(tipo)],
         )?;
         Ok(codice)
+    }
+
+    /// Secondi che restano al codice (0 se scaduto, usato o sconosciuto).
+    pub fn secondi_codice(&self, codice: &str) -> i64 {
+        let codice = notespese_core::id::normalizza_codice(codice);
+        self.db
+            .query("SELECT scade,usato FROM codici_attivazione WHERE codice=?1", params![&codice])
+            .ok()
+            .and_then(|r| r.first().map(|r| if r[1].as_i64() != 0 { 0 } else { (r[0].as_i64() - secondi()).max(0) }))
+            .unwrap_or(0)
+    }
+
+    // ---- collegamento sicuro fuori sede (WireGuard dell'azienda) ----
+
+    /// Dati del WireGuard dell'azienda: endpoint, chiave pubblica, reti, pool.
+    /// `None` finché non sono scritti nella pagina Server e backup.
+    pub fn wireguard_azienda(&self) -> Option<(String, String, String, String)> {
+        let v = |k: &str| self.impostazione(k).unwrap_or_default();
+        let (e, c, r, p) = (v("wg_endpoint"), v("wg_chiave"), v("wg_reti"), v("wg_pool"));
+        (!e.is_empty() && !c.is_empty() && !r.is_empty() && !p.is_empty()).then_some((e, c, r, p))
+    }
+
+    pub fn salva_wireguard(&self, endpoint: &str, chiave: &str, reti: &str, pool: &str) -> Result<(), String> {
+        use notespese_core::wireguard as wg;
+        let (endpoint, chiave, reti, pool) = (endpoint.trim(), chiave.trim(), reti.trim(), pool.trim());
+        if endpoint.is_empty() && chiave.is_empty() && reti.is_empty() && pool.is_empty() {
+            // tutto vuoto: collegamento sicuro spento
+            for k in ["wg_endpoint", "wg_chiave", "wg_reti", "wg_pool"] {
+                self.imposta(k, "")?;
+            }
+            return Ok(());
+        }
+        let porta_ok = endpoint.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok_and(|p| p > 0));
+        if !porta_ok {
+            return Err("indirizzo pubblico e porta come «vpn.azienda.it:51820» o «85.12.34.56:51820»".into());
+        }
+        if !wg::chiave_valida(chiave) {
+            return Err("la chiave pubblica del WireGuard è di 44 caratteri e finisce con «=» (la PUBBLICA, non la privata)".into());
+        }
+        if !wg::reti_valide(reti) {
+            return Err("reti dell'ufficio come «168.68.88.0/24» (più reti separate da virgola)".into());
+        }
+        if wg::indirizzi_pool(pool).is_empty() {
+            return Err("indirizzi per i telefoni come «10.10.1.20-10.10.1.99»".into());
+        }
+        self.imposta("wg_endpoint", endpoint)?;
+        self.imposta("wg_chiave", chiave)?;
+        self.imposta("wg_reti", reti)?;
+        self.imposta("wg_pool", &pool.replace('–', "-").split_whitespace().collect::<String>())
+    }
+
+    /// Il telefono manda la sua chiave pubblica: riceve il suo indirizzo nel
+    /// tunnel e i dati pubblici del WireGuard. `None` se non configurato.
+    /// Una chiave nuova (telefono riattivato) torna «da aggiungere».
+    pub fn registra_wireguard(&self, utente: &str, dispositivo: &str, pubblica: &str) -> Result<Option<notespese_core::wireguard::ConfigWg>, String> {
+        use notespese_core::wireguard as wg;
+        self.controlla_dispositivo(dispositivo, utente)?;
+        let Some((endpoint, chiave, reti, pool)) = self.wireguard_azienda() else { return Ok(None) };
+        let pubblica = pubblica.trim();
+        if !wg::chiave_valida(pubblica) {
+            return Err("chiave del telefono non valida".into());
+        }
+        let d = self.dispositivo(dispositivo)?.ok_or("dispositivo non trovato")?;
+        let indirizzi = wg::indirizzi_pool(&pool);
+        let ip = if !d.wg_ip.is_empty() && indirizzi.contains(&d.wg_ip) {
+            d.wg_ip.clone()
+        } else {
+            let usati: Vec<String> = self.dispositivi()?.into_iter().filter(|x| x.uuid != d.uuid).map(|x| x.wg_ip).collect();
+            indirizzi.into_iter().find(|i| !usati.contains(i)).ok_or("indirizzi del tunnel finiti: allarga l'intervallo nella pagina Server e backup")?
+        };
+        let stessa = d.wg_pubblica == pubblica && d.wg_ip == ip;
+        if !stessa {
+            self.db.exec("UPDATE dispositivi SET wg_pubblica=?2, wg_ip=?3, wg_aggiunto=0 WHERE uuid=?1", params![dispositivo, pubblica, ip.as_str()])?;
+        }
+        Ok(Some(wg::ConfigWg { ip, endpoint, chiave_server: chiave, reti, aggiunto: stessa && d.wg_aggiunto }))
+    }
+
+    /// Chi gestisce la VPN segna il peer del telefono come aggiunto (o tolto).
+    pub fn segna_wireguard(&self, dispositivo: &str, aggiunto: bool) -> Result<(), String> {
+        self.db.exec("UPDATE dispositivi SET wg_aggiunto=?2 WHERE uuid=?1", params![dispositivo, aggiunto as i64]).map(|_| ())
     }
 
     /// Attiva il dispositivo con il codice: diventa dell'utente del codice. Un
@@ -763,7 +879,7 @@ impl ArchivioServer {
                 return Err("codice già usato: chiedine uno nuovo all'amministratore".into());
             }
             if r[2].as_i64() < secondi() {
-                return Err("codice scaduto (vale 10 minuti): chiedine uno nuovo all'amministratore".into());
+                return Err("codice scaduto (il QR del telefono vale 30 secondi, il codice del PC 10 minuti): chiedine uno nuovo all'amministratore".into());
             }
             let (utente, tipo) = (s(&r, 0), s(&r, 1));
             if let Some(x) = self.dispositivo(dispositivo)? {
@@ -789,14 +905,14 @@ impl ArchivioServer {
     pub fn dispositivo(&self, uuid: &str) -> Result<Option<Dispositivo>, String> {
         Ok(self
             .db
-            .query_row("SELECT uuid,utente,tipo,bloccato,attivato,ultima_sync,nome FROM dispositivi WHERE uuid=?1", params![uuid])?
+            .query_row("SELECT uuid,utente,tipo,bloccato,attivato,ultima_sync,nome,wg_pubblica,wg_ip,wg_aggiunto FROM dispositivi WHERE uuid=?1", params![uuid])?
             .map(|r| Self::dispositivo_da_riga(&r)))
     }
 
     pub fn dispositivi(&self) -> Result<Vec<Dispositivo>, String> {
         Ok(self
             .db
-            .query("SELECT uuid,utente,tipo,bloccato,attivato,ultima_sync,nome FROM dispositivi ORDER BY tipo", &[])?
+            .query("SELECT uuid,utente,tipo,bloccato,attivato,ultima_sync,nome,wg_pubblica,wg_ip,wg_aggiunto FROM dispositivi ORDER BY tipo", &[])?
             .iter()
             .map(Self::dispositivo_da_riga)
             .collect())
@@ -867,6 +983,49 @@ mod prove {
         let c = a.crea_codice(&b.uuid, "PC").unwrap();
         assert!(a.attiva(&c, "pc2", "x").unwrap_err().contains("altro utente"));
         assert!(a.crea_codice("nessuno", "PC").is_err());
+    }
+
+    #[test]
+    fn collegamento_sicuro() {
+        let a = ArchivioServer::apri(Db::memory().unwrap()).unwrap();
+        attivato(&a);
+        // QR del telefono: 30 secondi (più qualche secondo per la rete); PC 10 minuti
+        let c = a.crea_codice("u1", "Telefono").unwrap();
+        assert!((30..=35).contains(&a.secondi_codice(&c)));
+        assert!(a.secondi_codice(&a.crea_codice("u1", "PC").unwrap()) > 500);
+        a.attiva(&c, "tel1", "Samsung A54").unwrap();
+        assert_eq!(a.secondi_codice(&c), 0, "usato");
+        let k1 = "Vb8nX0pQ2rT6yHc1LmZ4sKe9WfA7uJd3gN5oR2iE0Bw=";
+        let k2 = "YhcMTe93x1gGRoieHCiKkzC0t9O46Tj8bKjFi7HoViM=";
+        // WireGuard non configurato: niente tunnel
+        assert_eq!(a.registra_wireguard("u1", "tel1", k1).unwrap(), None);
+        assert!(a.salva_wireguard("vpn.fis.it", k1, "168.68.88.0/24", "10.10.1.20-10.10.1.21").unwrap_err().contains("porta"));
+        assert!(a.salva_wireguard("vpn.fis.it:51820", "privata?", "168.68.88.0/24", "10.10.1.20-10.10.1.21").unwrap_err().contains("PUBBLICA"));
+        a.salva_wireguard("vpn.fis.it:51820", k2, "168.68.88.0/24", "10.10.1.20 – 10.10.1.21").unwrap();
+        let c1 = a.registra_wireguard("u1", "tel1", k1).unwrap().unwrap();
+        assert_eq!((c1.ip.as_str(), c1.endpoint.as_str(), c1.chiave_server.as_str(), c1.aggiunto), ("10.10.1.20", "vpn.fis.it:51820", k2, false));
+        // chi gestisce la VPN lo aggiunge: alla sincronizzazione dopo il telefono lo sa
+        a.segna_wireguard("tel1", true).unwrap();
+        assert!(a.registra_wireguard("u1", "tel1", k1).unwrap().unwrap().aggiunto);
+        // chiave nuova (telefono riattivato): stesso indirizzo, di nuovo da aggiungere
+        let c2 = a.registra_wireguard("u1", "tel1", k2).unwrap().unwrap();
+        assert_eq!((c2.ip.as_str(), c2.aggiunto), ("10.10.1.20", false));
+        // un altro telefono prende l'indirizzo dopo; finiti gli indirizzi, errore chiaro
+        let b = a.nuovo_utente("Luca Bianchi", "Tecnico").unwrap();
+        let c = a.crea_codice(&b.uuid, "Telefono").unwrap();
+        a.attiva(&c, "tel2", "Pixel").unwrap();
+        assert_eq!(a.registra_wireguard(&b.uuid, "tel2", k1).unwrap().unwrap().ip, "10.10.1.21");
+        let d = a.nuovo_utente("Sara Neri", "Tecnico").unwrap();
+        let c = a.crea_codice(&d.uuid, "Telefono").unwrap();
+        a.attiva(&c, "tel3", "Moto").unwrap();
+        assert!(a.registra_wireguard(&d.uuid, "tel3", k1).unwrap_err().contains("finiti"));
+        // un telefono di un altro utente o bloccato non registra niente
+        assert!(a.registra_wireguard("u1", "tel2", k1).is_err());
+        a.blocca("tel2", true).unwrap();
+        assert!(a.registra_wireguard(&b.uuid, "tel2", k1).is_err());
+        // tutto vuoto: spento
+        a.salva_wireguard("", "", "", "").unwrap();
+        assert!(a.wireguard_azienda().is_none());
     }
 
     #[test]

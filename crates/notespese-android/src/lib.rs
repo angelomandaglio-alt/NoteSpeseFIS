@@ -64,6 +64,14 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
         *g = Some(Aperto { archivio, database });
         return Ok(String::new());
     }
+    // collegamento sicuro: conti che non toccano l'archivio
+    if comando == "impronta_chiave" {
+        return Ok(notespese_core::wireguard::impronta_chiave(&campo(a, "chiave")));
+    }
+    if comando == "wireguard_config" {
+        let c = notespese_core::wireguard::ConfigWg::decodifica(&campo(a, "config")).ok_or("dati del collegamento sicuro non validi")?;
+        return Ok(c.wg_quick(&campo(a, "privata")));
+    }
     // QR di attivazione inquadrato: server, codice, utente
     if comando == "leggi_qr" {
         let q = notespese_core::invio::leggi_qr_attivazione(&campo(a, "testo"))
@@ -175,6 +183,20 @@ fn esegui_comando(comando: &str, a: &[(String, String)]) -> Result<String, Strin
             drop(g);
             let (codice, nome, scarica) = notespese_core::invio::versione_app(&url, &utente, &dispositivo)?;
             Ok(format!("codice={codice}&nome={}&scarica={}", enc(&nome), enc(&scarica)))
+        }
+        // collegamento sicuro: la chiave pubblica del telefono al server, i dati del tunnel indietro
+        "wireguard_registra" => {
+            let url = ar.server_url()?;
+            let utente = ar.utente()?.map(|u| u.uuid).unwrap_or_default();
+            if utente.is_empty() {
+                return Err("telefono non attivato".into());
+            }
+            let dispositivo = ar.dispositivo.clone();
+            drop(g);
+            Ok(match notespese_core::wireguard::registra(&url, &utente, &dispositivo, &campo(a, "pubblica"))? {
+                Some(c) => c.codifica(),
+                None => "nessuno".into(),
+            })
         }
         // cerca il server sulla rete e, se lo trova, ne salva l'indirizzo
         "cerca_server" => {

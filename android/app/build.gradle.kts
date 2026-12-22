@@ -14,8 +14,8 @@ android {
         applicationId = "it.fis.notespese"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.1.5"
+        versionCode = 36
+        versionName = "1.2.0"
     }
 
     // chiave fissa per le prove: ogni nuova versione si installa sopra la vecchia
@@ -60,4 +60,6 @@ dependencies {
     // lettura degli scontrini in cirillico (Tesseract, come sul PC; lingue russo e inglese nell'app)
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.8.0")
     implementation("androidx.compose.material:material-icons-core")
+    // collegamento sicuro fuori sede: WireGuard dentro l'app (libreria ufficiale)
+    implementation("com.wireguard.android:tunnel:1.0.20230706")
 }

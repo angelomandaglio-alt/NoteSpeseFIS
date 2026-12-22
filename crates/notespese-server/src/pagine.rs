@@ -490,6 +490,36 @@ pub fn archivio(a: &ArchivioServer, r: Ruolo, filtro: &str) -> String {
     con_menu(a, r, "archivio", "Archivio", "", "", &contenuto)
 }
 
+/// Collegamento sicuro del telefono: indirizzo, impronta e le righe [Peer]
+/// da incollare nel WireGuard dell'azienda.
+fn testo_wireguard(d: &Dispositivo, nome_utente: &str) -> String {
+    if d.wg_pubblica.is_empty() || d.bloccato {
+        return String::new();
+    }
+    let impronta = notespese_core::wireguard::impronta_chiave(&d.wg_pubblica);
+    let peer = notespese_core::wireguard::ConfigWg::peer(&format!("{nome_utente} · {}", d.nome), &d.wg_pubblica, &d.wg_ip);
+    let (stato, bottone) = if d.wg_aggiunto {
+        ("<span class=\"ok\">VPN attiva</span>", ("0", "btn-bianco", "Segna come tolto dal WireGuard"))
+    } else {
+        ("<b style=\"color:#9A5B00\">VPN da aggiungere al WireGuard</b>", ("1", "btn-verde", "Fatto: aggiunto al WireGuard"))
+    };
+    format!(
+        "<details style=\"margin-top:8px\"{}><summary style=\"cursor:pointer\">{stato} · {} · impronta <b style=\"font-family:Consolas,monospace\">{}</b></summary>
+        <div style=\"display:flex;flex-direction:column;gap:6px;margin-top:6px;max-width:460px\">
+        <span class=\"sotto\" style=\"font-size:12px\">Prima di incollare, controlla che l'impronta sia uguale a quella sul telefono (Impostazioni › Collegamento sicuro).</span>
+        <pre style=\"margin:0;background:#F4F6F9;border:1px solid #D5DCE5;border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap;user-select:all\">{}</pre>
+        <form method=\"post\" action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"aggiunto\" value=\"{}\"><button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form></div></details>",
+        if d.wg_aggiunto { "" } else { " open" },
+        h(&d.wg_ip),
+        h(&impronta),
+        h(&peer),
+        h(&d.uuid),
+        bottone.0,
+        bottone.1,
+        bottone.2
+    )
+}
+
 fn testo_dispositivo(d: &Dispositivo) -> String {
     let stato = if d.bloccato { "<span class=\"ko\">Bloccato</span>" } else { "<span class=\"ok\">Attivo</span>" };
     let sync = if d.ultima_sync.is_empty() { String::new() } else { format!("ultima sincronizzazione {}", ora_italiana(&d.ultima_sync)) };
@@ -517,7 +547,8 @@ fn testo_dispositivo(d: &Dispositivo) -> String {
     )
 }
 
-pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore: &str, codice: &str, per: &str, tipo: &str) -> String {
+#[allow(clippy::too_many_arguments)]
+pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore: &str, codice: &str, per: &str, tipo: &str, id_codice: &str) -> String {
     let dispositivi = a.dispositivi().unwrap_or_default();
     let tutti_ruoli = a.ruoli().unwrap_or_default();
     let opzioni_ruolo = |scelto: &str| -> String {
@@ -544,7 +575,7 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
         .map(|u| {
             let suoi: Vec<&Dispositivo> = dispositivi.iter().filter(|d| d.utente == u.uuid).collect();
             let pc: String = suoi.iter().filter(|d| d.tipo == "PC").map(|d| testo_dispositivo(d)).collect::<Vec<_>>().join("<hr style=\"border:0;border-top:1px solid #E3E8EE\">");
-            let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| testo_dispositivo(d)).collect();
+            let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| format!("{}{}", testo_dispositivo(d), testo_wireguard(d, &u.nome))).collect();
             let attiva = format!(
                 "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">Codice per attivare il PC</button></form>",
                 h(&u.uuid)
@@ -582,8 +613,18 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
         .collect();
     let riquadro_codice = if codice.is_empty() {
         String::new()
+    } else if tipo == "Telefono" && a.secondi_codice(codice) <= 5 {
+        // il QR è scaduto (anche se la pagina si ricarica): se ne fa un altro
+        format!(
+            "<form class=\"azioni\" method=\"post\" action=\"/utenti/codice\" style=\"border:2px solid #1F5FA8\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"tipo\" value=\"Telefono\">
+            <span style=\"font-size:16px;font-weight:700;flex:1 1 300px\">QR del telefono di {} scaduto: non vale più, anche se qualcuno l'ha fotografato.</span>
+            <button class=\"btn-verde\">Nuovo QR</button></form>",
+            h(id_codice),
+            h(per)
+        )
     } else if tipo == "Telefono" {
-        // telefono: il QR porta indirizzo del server, codice e utente
+        // telefono: il QR porta indirizzo del server, codice e utente; resta 30 secondi
+        let restano = (a.secondi_codice(codice) - 5).clamp(0, 30);
         let server = indirizzo_telefoni(a);
         let qr = notespese_core::qr_scrittura::svg(&notespese_core::invio::qr_attivazione(&server, codice, per), 240).unwrap_or_default();
         let solo_qui = if a.impostazione("ascolto_rete").as_deref() == Some("1") {
@@ -592,14 +633,20 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
             "<span style=\"color:#9A5B00;font-weight:700\">Il server ascolta solo su questo PC: è stato acceso con --solo-questo-pc: per il telefono va acceso senza.</span>".to_string()
         };
         format!(
-            "<div class=\"azioni\" style=\"border:2px solid #1F5FA8;align-items:flex-start\"><div style=\"background:#fff;padding:6px;border:1px solid #D0D7E2;border-radius:8px\">{qr}</div>
+            "<div class=\"azioni\" style=\"border:2px solid #1F5FA8;align-items:flex-start\"><div id=\"qr-attiva\" style=\"display:flex;flex-direction:column;align-items:center;gap:6px\"><div style=\"background:#fff;padding:6px;border:1px solid #D0D7E2;border-radius:8px\">{qr}</div>
+            <b id=\"qr-secondi\" style=\"font-size:22px;color:#174A84\">Scade tra {restano} s</b>
+            <div style=\"width:240px;height:8px;border-radius:4px;background:#E3E8EE;overflow:hidden\"><div id=\"qr-barra\" style=\"height:8px;background:#1F5FA8;width:100%\"></div></div></div>
+            <form id=\"qr-scaduto\" method=\"post\" action=\"/utenti/codice\" style=\"display:none;width:240px;height:240px;border:2px dashed #C4CCD6;border-radius:8px;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:12px;box-sizing:border-box\">
+            <input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"tipo\" value=\"Telefono\"><b>QR scaduto</b><span style=\"font-size:13px;color:#4A5563\">Il codice non vale più, anche se qualcuno l'ha fotografato.</span><button class=\"btn-verde\">Nuovo QR</button></form>
+            <script>(function(){{var n={restano},t=n,s=document.getElementById('qr-secondi'),b=document.getElementById('qr-barra');var f=function(){{if(t<=0){{document.getElementById('qr-attiva').style.display='none';document.getElementById('qr-scaduto').style.display='flex';return;}}s.textContent='Scade tra '+t+' s';b.style.width=(t*100/30)+'%';t--;setTimeout(f,1000);}};f();}})();</script>
             <div style=\"display:flex;flex-direction:column;gap:6px;flex:1 1 300px\">
             <span style=\"font-size:18px;font-weight:700\">Attivazione del telefono di {}</span>
             <span style=\"font-size:15px\">Nell'app del telefono tocca <b>Inquadra il QR</b> e inquadra questo codice: il telefono prende da solo l'indirizzo del server, il codice e il nome.</span>
             <span style=\"font-size:14px\">Server: <b style=\"font-family:Consolas,monospace\">{}</b> · <a href=\"/server\">cambia</a></span>
             <span style=\"font-size:14px\">Codice, se lo scrivi a mano: <b style=\"font-size:22px;letter-spacing:.12em;font-family:Consolas,monospace;color:#174A84\">{}</b></span>
             {solo_qui}
-            <span class=\"sotto\">Il telefono deve poter raggiungere il server: stessa rete (o VPN) e porta aperta nel firewall. Prova prima aprendo l'indirizzo nel browser del telefono. Il codice vale 10 minuti e una volta sola; se l'utente aveva già un telefono, quello viene bloccato.</span></div></div>",
+            <span class=\"sotto\">Il telefono deve essere sulla rete dell'ufficio. Il QR resta a schermo 30 secondi e vale una volta sola: aprilo quando il telefono è pronto. Se l'utente aveva già un telefono, quello viene bloccato.</span></div></div>",
+            h(id_codice),
             h(per),
             h(&server),
             h(codice)
@@ -743,6 +790,22 @@ pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> Strin
         <button class=\"btn-bianco\">Scarica l'ultima da GitHub</button></form>",
         h(&crate::app::cartella(&a.percorso).display().to_string())
     );
+    let wv = |k: &str| h(&a.impostazione(k).unwrap_or_default());
+    let wireguard = format!(
+        "<form class=\"azioni\" method=\"post\" action=\"/server/wireguard\" style=\"align-items:flex-end\">
+        <span style=\"flex:1 1 100%;font-size:16px;font-weight:700\">Collegamento sicuro fuori sede (WireGuard dell'azienda) · {}</span>
+        <span class=\"sotto\" style=\"flex:1 1 100%;font-size:13px\">Solo dati pubblici: la chiave privata del WireGuard non va scritta qui. I telefoni li ricevono quando si attivano o sincronizzano in ufficio; il peer di ogni telefono lo aggiungi tu (pagina Utenti). Tutto vuoto = spento.</span>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 260px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo pubblico e porta (Endpoint)</span><input name=\"endpoint\" value=\"{}\" placeholder=\"vpn.azienda.it:51820\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 380px\"><span style=\"font-size:13px;font-weight:700\">Chiave PUBBLICA del WireGuard</span><input name=\"chiave\" value=\"{}\" placeholder=\"44 caratteri, finisce con =\" style=\"font-family:Consolas,monospace\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Reti dell'ufficio da raggiungere</span><input name=\"reti\" value=\"{}\" placeholder=\"168.68.88.0/24\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Indirizzi del tunnel per i telefoni</span><input name=\"pool\" value=\"{}\" placeholder=\"10.10.1.20-10.10.1.99\"></label>
+        <button class=\"btn-verde\">Salva</button></form>",
+        if a.wireguard_azienda().is_some() { "<span class=\"ok\">acceso</span>" } else { "<span class=\"grigio\">spento</span>" },
+        wv("wg_endpoint"),
+        wv("wg_chiave"),
+        wv("wg_reti"),
+        wv("wg_pool")
+    );
     let porta_scelta = h(&a.impostazione("porta_scelta").unwrap_or_default());
     let porta_ora = h(&a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()));
     let contenuto = format!(
@@ -756,6 +819,7 @@ pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> Strin
         <span class=\"sotto\" style=\"font-size:13px\">Il backup si fa anche da solo, una volta al giorno, finché il server è acceso.</span></form>
         <form class=\"azioni\" method=\"post\" action=\"/server/seconda\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 360px\"><span style=\"font-size:13px;font-weight:700\">Seconda cartella (es. un disco di rete nei backup aziendali)</span>
         <input name=\"cartella\" value=\"{}\" placeholder=\"es. \\\\server\\backup\\notespese\"></label><button class=\"btn-bianco\">Salva</button></form>
+        {wireguard}
         <form class=\"azioni\" method=\"post\" action=\"/server/porta\"><label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 200px\"><span style=\"font-size:13px;font-weight:700\">Porta del server</span>
         <input name=\"porta\" value=\"{porta_scelta}\" placeholder=\"8080\" inputmode=\"numeric\"></label><button class=\"btn-bianco\">Salva</button>
         <span class=\"sotto\" style=\"font-size:13px\">Ora in ascolto sulla porta {porta_ora}. Vuoto = 8080. Se in azienda la porta è già usata, scegline un'altra: vale dal prossimo avvio.</span></form>

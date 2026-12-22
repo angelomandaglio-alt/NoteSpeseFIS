@@ -19,7 +19,9 @@ import java.net.NetworkInterface
  */
 object ReteLocale {
     private var app: Context? = null
-    private val COMANDI = setOf("sincronizza", "invia_nota", "cerca_server", "attiva", "versione_app")
+    private val COMANDI = setOf("sincronizza", "invia_nota", "cerca_server", "attiva", "versione_app", "wireguard_registra")
+    /** Comandi che fuori sede passano nel collegamento sicuro. */
+    private val NEL_TUNNEL = setOf("sincronizza", "invia_nota", "versione_app")
 
     fun inizia(c: Context) { app = c.applicationContext }
 
@@ -89,7 +91,24 @@ object ReteLocale {
             if (r.isSuccess || w == null) return r
             return legato(cm, w) { f(arrayOf(*argomenti, "broadcast" to broadcastWifi(cm, w).joinToString(","))) }
         }
-        if (w == null || !serverSulWifi(cm, w)) return f(conTutte)
-        return legato(cm, w) { f(conTutte) }
+        val r = if (w == null || !serverSulWifi(cm, w)) f(conTutte) else legato(cm, w) { f(conTutte) }
+        return if (comando in NEL_TUNNEL) fuoriSede(r) { f(conTutte) } else r
+    }
+
+    /**
+     * Server non raggiungibile e collegamento sicuro pronto: si riprova nel
+     * tunnel WireGuard (acceso solo per questo, poi spento).
+     */
+    private fun fuoriSede(r: Result<String>, f: () -> Result<String>): Result<String> {
+        val m = r.exceptionOrNull()?.message.orEmpty()
+        if (r.isSuccess || !m.contains("non raggiungibile") || !Tunnel.pronto()) return r
+        val c = app ?: return r
+        if (!Tunnel.permesso(c)) return Result.failure(Exception("fuori sede: consenti il collegamento sicuro (Impostazioni › Collegamento sicuro › Consenti), poi riprova"))
+        return runCatching { Tunnel.dentro { f() } }.fold({ it }, { Result.failure<String>(it) }).let { x ->
+            val e = x.exceptionOrNull()?.message.orEmpty()
+            if (x.isSuccess) x
+            else if (Tunnel.dati()?.get("aggiunto") != "1") Result.failure(Exception("collegamento sicuro senza risposta: l'ufficio deve ancora aggiungere questo telefono al WireGuard (impronta ${Tunnel.impronta()}). $e"))
+            else Result.failure(Exception("collegamento sicuro: $e"))
+        }
     }
 }

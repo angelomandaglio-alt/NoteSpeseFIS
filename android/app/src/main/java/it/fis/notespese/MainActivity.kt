@@ -246,7 +246,11 @@ fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
             val nome = "${Build.MANUFACTURER} ${Build.MODEL}"
             val r = withContext(Dispatchers.IO) { Nucleo.esegui("attiva", "server" to server.trim(), "codice" to codice.trim(), "nome" to nome) }
             occupato = false
-            r.onSuccess { attivato() }.onFailure { errore = it.message ?: "attivazione non riuscita"; aMano = true }
+            r.onSuccess {
+                // in ufficio: subito la chiave del collegamento sicuro
+                withContext(Dispatchers.IO) { runCatching { Tunnel.registra() } }
+                attivato()
+            }.onFailure { errore = it.message ?: "attivazione non riuscita"; aMano = true }
         }
     }
     fun inquadra() {
@@ -301,7 +305,7 @@ fun Attivazione(serverIniziale: String, attivato: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
             ) { Text("Attiva", fontSize = 17.sp) }
         }
-        Text("Nessuna password da scrivere. Il codice vale 10 minuti e una volta sola.", fontSize = 15.sp, color = Tema.grigio)
+        Text("Nessuna password da scrivere. Il QR resta a schermo 30 secondi e vale una volta sola.", fontSize = 15.sp, color = Tema.grigio)
     }
 }
 
@@ -315,7 +319,11 @@ suspend fun avvioUnaVolta(c: android.content.Context) {
         val r = withContext(Dispatchers.IO) { Nucleo.esegui("sincronizza") }
         Avvio.sincronizzando = false
         Avvio.esitoSincro = Avvio.esito(r)
-        if (r.isSuccess) withContext(Dispatchers.IO) { Aggiornamento.controlla(c) }
+        if (r.isSuccess) withContext(Dispatchers.IO) {
+            Aggiornamento.controlla(c)
+            // collegamento sicuro: chiave pubblica al server, dati del tunnel (in ufficio)
+            runCatching { Tunnel.registra() }
+        }
     }
 }
 

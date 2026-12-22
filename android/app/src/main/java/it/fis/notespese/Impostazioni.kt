@@ -177,6 +177,9 @@ fun SchermataImpostazioni(indietro: () -> Unit) {
                 Text("Si fa da sola quando apri l'app, se il server è raggiungibile.", fontSize = 13.sp, color = Tema.grigio)
             }
 
+            Titoletto("COLLEGAMENTO SICURO FUORI SEDE (WireGuard)")
+            CollegamentoSicuro()
+
             Titoletto("LA MIA AUTO (dal PC)")
             Riquadro {
                 if (base["auto"].isNullOrEmpty()) Text("Nessuna auto: si mette sul PC (Impostazioni › Auto propria e tabelle ACI).", fontSize = 15.sp, color = Tema.grigio)
@@ -262,4 +265,48 @@ fun destinatariSalvati(): Pair<List<String>, List<Pair<String, String>>> {
     val voci = Nucleo.esegui("impostazioni").getOrDefault("").lines().drop(1).filter { it.isNotBlank() }.map { Nucleo.campi(it) }
     return voci.filter { it["tipo"] == "email" }.map { it["valore"].orEmpty() } to
         voci.filter { it["tipo"] == "whatsapp" }.map { it["nome"].orEmpty() to it["numero"].orEmpty() }
+}
+
+/** Stato del tunnel WireGuard integrato, impronta della chiave e permesso VPN. */
+@Composable
+private fun CollegamentoSicuro() {
+    val contesto = androidx.compose.ui.platform.LocalContext.current
+    var permesso by remember { mutableStateOf(Tunnel.permesso(contesto)) }
+    var dati by remember { mutableStateOf<Map<String, String>?>(null) }
+    var impronta by remember { mutableStateOf("") }
+    LaunchedEffect(Tunnel.versione) {
+        withContext(Dispatchers.IO) {
+            dati = Tunnel.dati()
+            impronta = runCatching { Tunnel.impronta() }.getOrDefault("")
+        }
+    }
+    val chiedi = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
+        permesso = Tunnel.permesso(contesto)
+    }
+    Riquadro {
+        val d = dati
+        if (d == null) {
+            Text("Non ancora attivo: si prepara da solo alla prossima sincronizzazione in ufficio, quando l'ufficio ha scritto i dati del WireGuard sul server.", fontSize = 15.sp, color = Tema.grigio)
+        } else {
+            RigaVpn("Stato", if (Tunnel.acceso) "acceso (sincronizzazione)" else "spento", if (Tunnel.acceso) VERDE else Tema.testo)
+            RigaVpn("Indirizzo nel tunnel", d["ip"].orEmpty())
+            RigaVpn("Ufficio", if (d["aggiunto"] == "1") "telefono aggiunto al WireGuard" else "da aggiungere al WireGuard", if (d["aggiunto"] == "1") VERDE else ARANCIO)
+            RigaVpn("Permesso VPN di Android", if (permesso) "concesso" else "da dare")
+        }
+        if (impronta.isNotEmpty()) {
+            Text("Impronta della chiave", fontSize = 13.sp, color = Tema.grigio)
+            Text(impronta, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Tema.blu, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+            Text("Deve essere uguale a quella nella pagina Utenti del server prima che l'ufficio aggiunga il telefono.", fontSize = 13.sp, color = Tema.grigio)
+        }
+        if (!permesso) OutlinedButton(onClick = {
+            android.net.VpnService.prepare(contesto)?.let { chiedi.launch(it) } ?: run { permesso = true }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Consenti il collegamento sicuro", fontSize = 16.sp) }
+        Text("È dentro l'app: nessuna app WireGuard da installare. Si accende solo mentre sincronizzi fuori sede, poi si spegne. La chiave è nata su questo telefono e non ne esce; se il telefono viene bloccato, l'ufficio toglie il suo accesso.", fontSize = 13.sp, color = Tema.grigio)
+    }
+}
+
+@Composable
+private fun RigaVpn(a: String, b: String, colore: Color = Tema.testo) = Row {
+    Text(a, fontSize = 15.sp, color = Tema.grigio, modifier = Modifier.weight(1f))
+    Text(b, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = colore)
 }
