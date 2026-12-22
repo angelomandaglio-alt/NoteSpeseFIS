@@ -675,25 +675,40 @@ impl ArchivioServer {
         })
     }
 
-    /// Primo avvio (nessuno ha ancora una password per le pagine): una
-    /// password provvisoria a chi gestisce gli utenti, da leggere nella
-    /// finestra (o nel log) del server. Se non c'è nessuno, si crea
-    /// l'utente «Amministratore».
-    pub fn primo_accesso(&self) -> Result<Option<(String, String)>, String> {
-        let utenti = self.utenti()?;
-        if utenti.iter().any(|u| u.attivo && u.ha_password) {
-            return Ok(None);
+    /// Nessuno ha ancora una password per le pagine: le pagine mostrano il
+    /// primo accesso (si sceglie l'amministratore e la sua password).
+    pub fn serve_primo_accesso(&self) -> bool {
+        self.utenti().map(|v| !v.iter().any(|u| u.attivo && u.ha_password)).unwrap_or(false)
+    }
+
+    /// Chi può fare il primo accesso: gli utenti attivi che gestiscono gli utenti.
+    pub fn candidati_primo_accesso(&self) -> Vec<Utente> {
+        self.utenti()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|u| u.attivo && self.permessi_di(&u.ruolo).contains(&crate::ruoli::Permesso::Utenti))
+            .collect()
+    }
+
+    /// Primo accesso dalla pagina web: l'amministratore (uno di quelli che ci
+    /// sono, o uno nuovo con il nome scritto) sceglie la sua password ed entra.
+    /// Vale una volta sola: appena qualcuno ha una password, non si fa più.
+    pub fn primo_accesso(&self, utente: &str, nome_nuovo: &str, nuova: &str, ripeti: &str) -> Result<(String, Utente), String> {
+        if !self.serve_primo_accesso() {
+            return Err("il primo accesso è già stato fatto: entra con nome e password".into());
         }
-        let gestisce = |u: &Utente| u.attivo && self.permessi_di(&u.ruolo).contains(&crate::ruoli::Permesso::Utenti);
-        let uuid = match utenti.iter().find(|u| gestisce(u)) {
-            Some(u) => u.uuid.clone(),
-            None => {
-                let nome = if utenti.iter().any(|u| u.nome.eq_ignore_ascii_case("Amministratore")) { "Amministratore del server" } else { "Amministratore" };
-                self.nuovo_utente(nome, "Amministratore")?.uuid
-            }
+        if nuova != ripeti {
+            return Err("le due password non sono uguali".into());
+        }
+        crate::password::controlla_nuova(nuova)?;
+        let u = if utente.is_empty() {
+            self.nuovo_utente(nome_nuovo, "Amministratore")?
+        } else {
+            self.candidati_primo_accesso().into_iter().find(|u| u.uuid == utente).ok_or("scegli chi è l'amministratore")?
         };
-        let (u, p) = self.password_provvisoria(&uuid)?;
-        Ok(Some((u.nome, p)))
+        let h = crate::password::impronta(nuova);
+        self.db.exec("UPDATE utenti SET password=?2, provvisoria=0 WHERE uuid=?1", params![u.uuid.as_str(), h.as_str()])?;
+        self.accedi(&u.nome, nuova)
     }
 
     /// Codice per attivare un dispositivo dell'utente: vale 10 minuti e una volta.

@@ -222,6 +222,41 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
     )
 }
 
+/// Primo accesso (nessuno ha ancora una password): si sceglie chi è
+/// l'amministratore, o se ne crea uno, e la sua password. Si fa una volta sola.
+pub fn primo_accesso(candidati: &[crate::archivio::Utente], errore: &str) -> String {
+    let errore = if errore.is_empty() { String::new() } else { format!("<div class=\"errore\">{}</div>", h(errore)) };
+    let scelta = if candidati.is_empty() {
+        r#"<input type="hidden" name="utente" value="">"#.to_string()
+    } else {
+        let opzioni: String = candidati.iter().map(|u| format!("<option value=\"{}\">{} ({})</option>", h(&u.uuid), h(&u.nome), h(&u.ruolo))).collect();
+        format!(
+            r#"<label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Chi sei</span>
+        <select name="utente">{opzioni}<option value="">Un altro: nuovo amministratore (scrivi il nome qui sotto)</option></select></label>"#
+        )
+    };
+    pagina(
+        "Primo accesso",
+        &format!(
+            r#"<div class="tutto"><div class="accesso"><div class="scheda">
+        <div><div class="marchio" style="padding:0">FIS IMPIANTI</div><h1 style="font-size:26px">Primo accesso</h1></div>
+        <p style="margin:0;color:#4A5563;line-height:1.5">Nessuno ha ancora una password per queste pagine. Scegli l'amministratore e la sua password: si fa <b>una volta sola</b>, poi gli altri ricevono una password provvisoria dalla pagina Utenti.</p>
+        {errore}
+        <form method="post" action="/primo" style="display:flex;flex-direction:column;gap:12px">
+        {scelta}
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Nome e cognome{}</span>
+        <input name="nome" autocomplete="name" placeholder="es. Angelo Mandaglio"></label>
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Password (almeno 8 caratteri)</span>
+        <input name="nuova" type="password" autocomplete="new-password" minlength="8" required></label>
+        <label style="display:flex;flex-direction:column;gap:4px"><span style="font-size:13px;font-weight:700">Ripeti la password</span>
+        <input name="ripeti" type="password" autocomplete="new-password" minlength="8" required></label>
+        <button class="btn-verde" style="height:44px">Salva ed entra</button></form>
+        </div></div></div>"#,
+            if candidati.is_empty() { "" } else { " (solo per un amministratore nuovo)" }
+        ),
+    )
+}
+
 /// Pagina di accesso: nome (o email) e password.
 pub fn accesso(errore: &str, chi: &str) -> String {
     let errore = if errore.is_empty() { String::new() } else { format!("<div class=\"errore\">{}</div>", h(errore)) };

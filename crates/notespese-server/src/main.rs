@@ -90,18 +90,6 @@ fn main() {
             std::process::exit(1);
         }
     };
-    // primo avvio: nessuno ha la password delle pagine
-    match archivio.primo_accesso() {
-        Ok(Some((nome, p))) => {
-            println!("==============================================================");
-            println!(" PRIMO ACCESSO alle pagine del server");
-            println!(" Utente:   {nome}");
-            println!(" Password: {p}   (provvisoria: al primo accesso la cambi)");
-            println!("==============================================================");
-        }
-        Ok(None) => {}
-        Err(e) => eprintln!("Primo accesso non preparato: {e}"),
-    }
     let indirizzo = format!("http://localhost:{porta}");
     println!("Note Spese FIS · server di prova");
     println!("Pagine:   {indirizzo}");
@@ -263,6 +251,19 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             return Risposta::vai("/").con_cookie("sessione", "");
         }
         _ => {}
+    }
+    // ---- primo accesso: nessuno ha ancora una password per le pagine ----
+    let primo = a.serve_primo_accesso();
+    #[cfg(test)]
+    let primo = primo && r.cookie("ruolo").map_or(true, |c| c.is_empty());
+    if primo {
+        if r.metodo == "POST" && r.percorso == "/primo" {
+            return match a.primo_accesso(&campo("utente"), &campo("nome"), &campo("nuova"), &campo("ripeti")) {
+                Ok((gettone, _)) => Risposta::vai("/utenti?avviso=Benvenuto%3A%20ora%20dai%20le%20password%20provvisorie%20agli%20altri%20(pulsante%20nella%20riga%20dell%27utente).").con_cookie("sessione", &gettone),
+                Err(e) => Risposta::html(pagine::primo_accesso(&a.candidati_primo_accesso(), &e)),
+            };
+        }
+        return Risposta::html(pagine::primo_accesso(&a.candidati_primo_accesso(), ""));
     }
     // ---- pagine: serve l'accesso (nome e password) ----
     let gettone = r.cookie("sessione").unwrap_or_default();
@@ -578,12 +579,23 @@ mod prove {
 
     #[test]
     fn primo_accesso_e_tecnici() {
+        let porta = avvia();
+        // nessuna password: ogni pagina porta al primo accesso
+        let r = chiedi(porta, "GET", "/home", "", "");
+        assert!(r.contains("Primo accesso") && r.contains("name=\"nome\""), "{r}");
+        let r = chiedi(porta, "POST", "/primo", "", "utente=&nome=Angelo+Mandaglio&nuova=Cantiere%2026&ripeti=Cantiere%2026");
+        assert!(r.contains("Location: /utenti") && r.contains("sessione="), "{r}");
+        // fatto una volta: poi si entra con nome e password
+        let r = chiedi(porta, "POST", "/primo", "", "utente=&nome=Altro&nuova=Cantiere%2026&ripeti=Cantiere%2026");
+        assert!(!r.contains("sessione=") && r.contains("type=\"password\""));
+        assert!(chiedi(porta, "POST", "/entra", "", "utente=Angelo+Mandaglio&password=Cantiere%2026").contains("Location: /home"));
+
         let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
-        // nessuno: si crea l'Amministratore con la provvisoria
-        let (nome, p) = a.primo_accesso().unwrap().unwrap();
-        assert_eq!(nome, "Amministratore");
-        assert!(a.accedi("amministratore", &p).is_ok());
-        assert!(a.primo_accesso().unwrap().is_none(), "una volta sola");
+        assert!(a.serve_primo_accesso());
+        assert!(a.primo_accesso("", "Amministratore", "corta", "corta").is_err());
+        let (_, admin) = a.primo_accesso("", "Amministratore", "Cantiere 2026", "Cantiere 2026").unwrap();
+        assert_eq!(admin.ruolo, "Amministratore");
+        assert!(!a.serve_primo_accesso());
         // un tecnico con la password non apre pagine (il ruolo non ne ha)
         let t = a.nuovo_utente("Mario Rossi", "Tecnico").unwrap();
         let (_, pt) = a.password_provvisoria(&t.uuid).unwrap();
