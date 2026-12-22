@@ -295,6 +295,8 @@ private fun CollegamentoSicuro() {
         } else {
             RigaVpn("Stato", if (Tunnel.acceso) "acceso (sincronizzazione)" else "spento", if (Tunnel.acceso) VERDE else Tema.testo)
             RigaVpn("Indirizzo nel tunnel", d["ip"].orEmpty())
+            RigaVpn("Reti dell'ufficio", d["reti"].orEmpty())
+            RigaVpn("WireGuard", d["endpoint"].orEmpty())
             RigaVpn("Ufficio", if (d["aggiunto"] == "1") "telefono aggiunto al WireGuard" else "da aggiungere al WireGuard", if (d["aggiunto"] == "1") VERDE else ARANCIO)
             RigaVpn("Permesso VPN di Android", if (permesso) "concesso" else "da dare")
         }
@@ -302,6 +304,20 @@ private fun CollegamentoSicuro() {
             Text("Impronta della chiave", fontSize = 13.sp, color = Tema.grigio)
             Text(impronta, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Tema.blu, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
             Text("Deve essere uguale a quella nella pagina Utenti del server prima che l'ufficio aggiunga il telefono.", fontSize = 13.sp, color = Tema.grigio)
+        }
+        if (d != null && permesso) {
+            val scope = rememberCoroutineScope()
+            var provo by remember { mutableStateOf(false) }
+            var esitoProva by remember { mutableStateOf("") }
+            OutlinedButton(onClick = {
+                provo = true
+                scope.launch {
+                    esitoProva = withContext(Dispatchers.IO) { Tunnel.prova() }
+                    provo = false
+                }
+            }, enabled = !provo && !Tunnel.acceso, modifier = Modifier.fillMaxWidth()) { Text(if (provo) "Provo il collegamento sicuro…" else "Prova il collegamento sicuro", fontSize = 16.sp) }
+            if (esitoProva.isNotEmpty()) Text(esitoProva, fontSize = 14.sp, color = if (esitoProva.startsWith("Collegamento sicuro riuscito")) VERDE else Tema.avviso)
+            Text("Fuori sede (Wi-Fi spento): accende il tunnel, prova a raggiungere il server e lo spegne.", fontSize = 13.sp, color = Tema.grigio)
         }
         if (!permesso) OutlinedButton(onClick = {
             android.net.VpnService.prepare(contesto)?.let { chiedi.launch(it) } ?: run { permesso = true }

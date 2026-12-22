@@ -124,6 +124,51 @@ object Tunnel {
         }
     }
 
+    /** Indirizzo e porta del server salvato in Note Spese. */
+    private fun server(): Pair<String, Int>? {
+        val url = Nucleo.campi(Nucleo.eseguiDiretto("stato").getOrDefault(""))["server"].orEmpty()
+        val hp = url.substringAfter("://").substringBefore('/')
+        val host = hp.substringBefore(':').ifEmpty { return null }
+        return host to (hp.substringAfter(':', "80").toIntOrNull() ?: 80)
+    }
+
+    /** La VPN è in uso per quest'app (Android l'ha attivata)? */
+    private fun vpnAttiva(c: Context): Boolean {
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true }
+    }
+
+    /**
+     * Fino a 8 secondi: aspetta che la VPN sia attiva e che il server accetti il
+     * collegamento nel tunnel. Ritorna i millisecondi che ci sono voluti, o
+     * un errore che dice dove si è fermato.
+     */
+    private fun aspettaServer(c: Context): Long {
+        val inizio = System.currentTimeMillis()
+        val (host, porta) = server() ?: error("indirizzo del server mancante")
+        var vpn = false
+        var ultimo = ""
+        while (System.currentTimeMillis() - inizio < 8000) {
+            vpn = vpn || vpnAttiva(c)
+            if (vpn) {
+                val ok = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress(host, porta), 1500) } }
+                if (ok.isSuccess) return System.currentTimeMillis() - inizio
+                ultimo = ok.exceptionOrNull()?.message.orEmpty()
+            }
+            Thread.sleep(300)
+        }
+        error(if (!vpn) "Android non ha attivato la VPN (permesso VPN, o un'altra VPN sempre attiva?)" else "tunnel acceso ma $host:$porta non risponde ($ultimo): sul WireGuard controlla inoltro, masquerade e firewall verso il server")
+    }
+
+    /** Prova da Impostazioni: accende il tunnel, raggiunge il server, lo spegne. */
+    fun prova(): String = runCatching {
+        val inizio = System.currentTimeMillis()
+        // «dentro» accende il tunnel e aspetta che il server risponda
+        dentro { }
+        "Collegamento sicuro riuscito: server raggiunto nel tunnel in ${System.currentTimeMillis() - inizio} ms."
+    }.getOrElse { "Collegamento sicuro non riuscito: ${it.message}" }
+
     /** Esegue `f` dentro il tunnel: lo accende, aspetta `f`, lo spegne. */
     @Synchronized
     fun <T> dentro(f: () -> T): T {
@@ -138,6 +183,10 @@ object Tunnel {
         acceso = true
         try {
             b.setState(galleria, com.wireguard.android.backend.Tunnel.State.UP, config)
+            // Android mette in uso la VPN dopo qualche istante: prima di partire si
+            // aspetta che il server risponda nel tunnel (altrimenti il primo
+            // collegamento esce ancora dai dati mobili e resta fermo lì)
+            aspettaServer(c)
             return f()
         } finally {
             runCatching { b.setState(galleria, com.wireguard.android.backend.Tunnel.State.DOWN, null) }
