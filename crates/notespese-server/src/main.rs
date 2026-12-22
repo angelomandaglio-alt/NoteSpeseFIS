@@ -214,7 +214,7 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         }
         ("POST", "/entra") => {
             return match Ruolo::da_codice(a, &campo("ruolo")) {
-                Some(ruolo) => Risposta::vai("/home").con_cookie("ruolo", &ruolo.codice()),
+                Some(ruolo) => Risposta::vai(ruolo.prima_pagina()).con_cookie("ruolo", &ruolo.codice()),
                 None => Risposta::vai("/"),
             };
         }
@@ -229,7 +229,9 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
     let chi = chi.as_str();
     let puo = |p: Permesso| ruolo.puo(p);
     match (r.metodo.as_str(), r.percorso.as_str()) {
-        ("GET", "/") => Risposta::vai("/home"),
+        ("GET", "/") => Risposta::vai(ruolo.prima_pagina()),
+        // le note spese solo a chi ha un permesso sulle note (non, ad esempio, all'IT)
+        ("GET", "/home" | "/nota" | "/nota/pdf") if !ruolo.vede_note() => Risposta::vai(ruolo.prima_pagina()),
         ("GET", "/home") => Risposta::html(pagine::home(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
         ("GET", "/nota") => match pagine::dettaglio(a, ruolo.clone(), &r.param("id"), &r.param("errore")) {
             Some(p) => Risposta::html(p),
@@ -702,13 +704,20 @@ mod prove {
         assert_eq!(get(porta, "/ruoli", "amministratore").0, 200);
         assert!(get(porta, "/ruoli", "responsabile").0 != 200);
         post(porta, "/ruoli/aggiungi", "amministratore", "nome=Capo+cantiere");
+        post(porta, "/ruoli/aggiungi", "amministratore", "nome=IT");
         assert!(get(porta, "/", "Capo%20cantiere").1.contains("Accesso"), "senza permessi non entra");
         let mut corpo: Vec<String> = Vec::new();
-        for (r, p) in [("Responsabile", "note_vedi"), ("Responsabile", "note_approva"), ("Amministrazione", "note_vedi"), ("Amministrazione", "note_rimborsa"), ("Amministratore", "server"), ("Capo cantiere", "note_vedi")] {
+        for (r, p) in [("Responsabile", "note_vedi"), ("Responsabile", "note_approva"), ("Amministrazione", "note_vedi"), ("Amministrazione", "note_rimborsa"), ("Amministratore", "server"), ("Capo cantiere", "note_vedi"), ("IT", "utenti")] {
             corpo.push(format!("{}={}", codifica_url(&format!("{r}|{p}")), "1"));
         }
         post(porta, "/ruoli/salva", "amministratore", &corpo.join("&"));
         assert_eq!(get(porta, "/archivio", "Capo%20cantiere").0, 200);
+        // IT con solo «Utenti e dispositivi»: niente note spese, né in Home né aprendo una nota
+        let (c, r) = get(porta, "/home", "IT");
+        assert!(c / 100 == 3 && r.contains("Location: /utenti"), "{r}");
+        assert!(get(porta, "/nota?id=x", "IT").1.contains("Location: /utenti"));
+        let pagina = get(porta, "/utenti", "IT").1;
+        assert!(!pagina.contains("Note da approvare") && !pagina.contains("Archivio note"), "{pagina}");
         assert!(get(porta, "/commesse", "responsabile").0 != 200, "tolto il permesso Commesse");
         assert_eq!(get(porta, "/utenti", "amministratore").0, 200, "Utenti resta sempre all'Amministratore");
         // utente disattivato: i suoi dispositivi si bloccano

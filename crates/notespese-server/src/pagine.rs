@@ -33,9 +33,31 @@ impl Ruolo {
     pub fn puo(&self, p: Permesso) -> bool {
         self.permessi.contains(&p)
     }
+    /// Può vedere le note spese (Home, dettaglio, PDF)? Un ruolo come «IT»
+    /// con solo Utenti e dispositivi no.
+    pub fn vede_note(&self) -> bool {
+        self.puo(Permesso::NoteVedi) || self.puo(Permesso::NoteApprova) || self.puo(Permesso::NoteRimborsa)
+    }
+    /// La prima pagina che può aprire (dopo l'accesso e per «/»).
+    pub fn prima_pagina(&self) -> &'static str {
+        if self.vede_note() {
+            "/home"
+        } else if self.puo(Permesso::Commesse) || self.puo(Permesso::Proposte) {
+            "/commesse"
+        } else if self.puo(Permesso::Utenti) {
+            "/utenti"
+        } else if self.puo(Permesso::Ruoli) {
+            "/ruoli"
+        } else {
+            "/server"
+        }
+    }
     /// Stati delle note nella Home: da approvare e/o da rimborsare.
     pub fn stati_home(&self) -> Vec<&'static str> {
         let mut v = Vec::new();
+        if !self.vede_note() {
+            return v;
+        }
         if self.puo(Permesso::NoteApprova) || !self.puo(Permesso::NoteRimborsa) {
             v.push("Inviata");
         }
@@ -137,7 +159,10 @@ fn pagina(titolo: &str, corpo: &str) -> String {
 /// Pagina con il menu a sinistra.
 fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &str, errore: &str, contenuto: &str) -> String {
     let in_attesa = a.note(&r.stati_home()).map(|v| v.len()).unwrap_or(0);
-    let mut voci = vec![("home", "/home", titolo_home(&r).0, in_attesa)];
+    let mut voci = Vec::new();
+    if r.vede_note() {
+        voci.push(("home", "/home", titolo_home(&r).0, in_attesa));
+    }
     if r.puo(Permesso::NoteVedi) {
         voci.push(("archivio", "/archivio", "Archivio note", 0));
     }
