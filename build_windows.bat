@@ -47,7 +47,16 @@ if errorlevel 1 (
     exit /b 1
 )
 echo.
+echo === Apri Note Spese (per responsabili e amministrazione) ===
+cargo build --release -p notespese-apri
+if errorlevel 1 (
+    echo [ERRORE] ApriNoteSpese non compilato.
+    pause
+    exit /b 1
+)
+echo.
 echo Server:    target\release\notespese-server.exe  (pagine: http://localhost:8080)
+echo Pagine:    target\release\ApriNoteSpese.exe  (da copiare sul Desktop dei responsabili)
 echo Programma: target\release\notespese.exe
 echo Database:  %LOCALAPPDATA%\FIS\NoteSpese\notespese.db
 

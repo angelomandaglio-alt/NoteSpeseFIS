@@ -626,6 +626,36 @@ pub fn cerca_server_su(destinazioni: &[std::net::SocketAddr], attesa: Duration) 
     trovati
 }
 
+/// Il server a quell'indirizzo (`http://IP:porta`) accetta il collegamento?
+/// Serve a provare subito l'ultimo indirizzo noto (anche dentro la VPN, dove
+/// la ricerca in broadcast non arriva).
+pub fn risponde(url: &str, attesa: Duration) -> bool {
+    use std::net::ToSocketAddrs;
+    let host = url.trim().trim_start_matches("http://").split('/').next().unwrap_or("");
+    let host = if host.contains(':') { host.to_string() } else { format!("{host}:80") };
+    host.to_socket_addrs()
+        .ok()
+        .and_then(|mut a| a.next())
+        .map(|a| std::net::TcpStream::connect_timeout(&a, attesa).is_ok())
+        .unwrap_or(false)
+}
+
+/// Broadcast della rete di questo PC (es. 192.168.1.255), presa dalla scheda
+/// che porta verso l'esterno: con 255.255.255.255 basta per la ricerca sul PC.
+pub fn broadcast_di_questo_pc() -> Vec<String> {
+    let ip = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|u| {
+        u.connect("10.254.254.254:9")?;
+        u.local_addr()
+    });
+    match ip {
+        Ok(std::net::SocketAddr::V4(a)) if !a.ip().is_unspecified() && !a.ip().is_loopback() => {
+            let o = a.ip().octets();
+            vec![format!("{}.{}.{}.255", o[0], o[1], o[2])]
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// L'errore dice che il server non si raggiunge (rete, indirizzo cambiato).
 pub fn server_non_raggiungibile(errore: &str) -> bool {
     errore.contains("non raggiungibile")
@@ -646,6 +676,12 @@ mod prove_ricerca {
             s.send_to(r.as_bytes(), da).unwrap();
         });
         assert_eq!(cerca_server_su(&[indirizzo], Duration::from_millis(800)), vec!["http://127.0.0.1:8080".to_string()]);
+        // l'ultimo indirizzo noto si prova con un collegamento diretto
+        let ascolta = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", ascolta.local_addr().unwrap());
+        assert!(risponde(&url, Duration::from_millis(500)));
+        drop(ascolta);
+        assert!(!risponde("http://127.0.0.1:1", Duration::from_millis(300)));
         assert!(rispondi_ricerca(b"altro", 8080).is_none());
         assert!(server_non_raggiungibile(&chiama("http://127.0.0.1:1", "GET", "/", "").unwrap_err()));
     }
