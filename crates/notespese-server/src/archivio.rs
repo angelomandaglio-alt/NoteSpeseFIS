@@ -485,7 +485,9 @@ impl ArchivioServer {
 
     /// Quante righe di dati ha l'utente sul server (per la pagina utenti).
     pub fn conta_record(&self, utente: &str) -> (i64, i64) {
-        let r = self.db.value("SELECT COUNT(*) FROM record WHERE utente=?1", params![utente]).map(|v| v.as_i64()).unwrap_or(0);
+        // solo quelli arrivati dai suoi PC e telefoni: le commesse che il server
+        // dà a ogni utente non contano
+        let r = self.db.value("SELECT COUNT(*) FROM record WHERE utente=?1 AND dispositivo<>'server'", params![utente]).map(|v| v.as_i64()).unwrap_or(0);
         let f = self.db.value("SELECT COUNT(*) FROM file WHERE utente=?1", params![utente]).map(|v| v.as_i64()).unwrap_or(0);
         (r, f)
     }
@@ -655,6 +657,8 @@ impl ArchivioServer {
         self.db.transaction(|d| {
             d.exec("DELETE FROM sessioni WHERE utente=?1", params![utente])?;
             d.exec("DELETE FROM codici_attivazione WHERE utente=?1", params![utente])?;
+            // le copie delle commesse che il server gli aveva dato
+            d.exec("DELETE FROM record WHERE utente=?1", params![utente])?;
             d.exec("DELETE FROM utenti WHERE uuid=?1", params![utente])?;
             Ok(())
         })?;
@@ -1025,10 +1029,16 @@ mod prove {
     #[test]
     fn elimina_utente() {
         let a = ArchivioServer::apri(Db::memory().unwrap()).unwrap();
+        // le commesse del server arrivano a ogni utente nuovo: non sono «dati sincronizzati»
+        a.db.exec("INSERT INTO commesse_master(uuid,numero,cliente) VALUES('c1','23018','')", &[]).unwrap();
         let x = a.nuovo_utente("Prova Uno", "Tecnico").unwrap();
+        a.commesse_a_utente(&x.uuid).unwrap();
+        assert!(a.db.value("SELECT COUNT(*) FROM record WHERE utente=?1", params![x.uuid.as_str()]).unwrap().as_i64() > 0);
+        assert_eq!(a.conta_record(&x.uuid), (0, 0));
         a.crea_codice(&x.uuid, "PC").unwrap();
         assert_eq!(a.elimina_utente(&x.uuid, "").unwrap(), "Prova Uno");
         assert!(a.utenti().unwrap().iter().all(|u| u.uuid != x.uuid));
+        assert_eq!(a.db.value("SELECT COUNT(*) FROM record WHERE utente=?1", params![x.uuid.as_str()]).unwrap().as_i64(), 0);
         // con un PC attivato (o note, o dati) non si elimina: si disattiva
         attivato(&a);
         assert!(a.elimina_utente("u1", "").unwrap_err().contains("attivati"));
