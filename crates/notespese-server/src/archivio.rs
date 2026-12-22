@@ -675,10 +675,11 @@ impl ArchivioServer {
         })
     }
 
-    /// Nessuno ha ancora una password per le pagine: le pagine mostrano il
-    /// primo accesso (si sceglie l'amministratore e la sua password).
+    /// Nessuno ha ancora una password sua per le pagine (al massimo
+    /// provvisorie mai cambiate): le pagine mostrano il primo accesso, dove si
+    /// sceglie l'amministratore e la sua password.
     pub fn serve_primo_accesso(&self) -> bool {
-        self.utenti().map(|v| !v.iter().any(|u| u.attivo && u.ha_password)).unwrap_or(false)
+        self.utenti().map(|v| !v.iter().any(|u| u.attivo && u.ha_password && !u.provvisoria)).unwrap_or(false)
     }
 
     /// Chi può fare il primo accesso: gli utenti attivi che gestiscono gli utenti.

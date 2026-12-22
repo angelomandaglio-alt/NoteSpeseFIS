@@ -539,6 +539,8 @@ mod prove {
     #[test]
     fn password_delle_pagine() {
         let porta = avvia();
+        // prima l'amministratore ha fatto il primo accesso
+        assert!(chiedi(porta, "POST", "/primo", "", "utente=&nome=Angelo+Mandaglio&nuova=Cantiere%2026&ripeti=Cantiere%2026").contains("sessione="));
         post(porta, "/utenti/nuovo", "amministratore", "nome=Sara+Neri&ruolo=Responsabile");
         let pagina = get(porta, "/utenti", "amministratore").1;
         assert!(pagina.contains("nessuna password"), "{pagina}");
@@ -591,6 +593,10 @@ mod prove {
         assert!(chiedi(porta, "POST", "/entra", "", "utente=Angelo+Mandaglio&password=Cantiere%2026").contains("Location: /home"));
 
         let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
+        assert!(a.serve_primo_accesso());
+        // solo password provvisorie (es. date dalla versione precedente): il primo accesso c'è ancora
+        let x = a.nuovo_utente("Mario Bianchi", "Amministratore").unwrap();
+        a.password_provvisoria(&x.uuid).unwrap();
         assert!(a.serve_primo_accesso());
         assert!(a.primo_accesso("", "Amministratore", "corta", "corta").is_err());
         let (_, admin) = a.primo_accesso("", "Amministratore", "Cantiere 2026", "Cantiere 2026").unwrap();
