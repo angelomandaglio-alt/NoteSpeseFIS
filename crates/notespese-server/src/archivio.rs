@@ -624,6 +624,43 @@ impl ArchivioServer {
         }
     }
 
+    /// Elimina un utente creato per sbaglio o mai usato: solo se non ha né
+    /// note, né dati sincronizzati, né PC o telefoni attivati (altrimenti si
+    /// disattiva, così l'archivio resta). Non sé stessi, non l'ultimo
+    /// Amministratore.
+    pub fn elimina_utente(&self, utente: &str, chi: &str) -> Result<String, String> {
+        let tutti = self.utenti()?;
+        let u = tutti.iter().find(|u| u.uuid == utente).ok_or("utente non trovato")?;
+        if !chi.is_empty() && utente == chi {
+            return Err("non puoi eliminare te stesso".into());
+        }
+        if u.ruolo == "Amministratore" && u.attivo && !tutti.iter().any(|x| x.uuid != utente && x.attivo && x.ruolo == "Amministratore") {
+            return Err("è l'unico Amministratore attivo: prima dai il ruolo a qualcun altro".into());
+        }
+        let note = self.db.value("SELECT COUNT(*) FROM note WHERE utente=?1", params![utente]).map(|v| v.as_i64()).unwrap_or(0);
+        let (record, file) = self.conta_record(utente);
+        let dispositivi = self.dispositivi()?.iter().filter(|d| d.utente == utente).count();
+        if note + record + file > 0 || dispositivi > 0 {
+            return Err(format!(
+                "{} ha già {}: non si elimina, così l'archivio resta completo. Per chi non lavora più, apri la matita e togli «Utente attivo».",
+                u.nome,
+                [(note > 0).then(|| format!("{note} note spese")), (record + file > 0).then(|| "dati sincronizzati".to_string()), (dispositivi > 0).then(|| format!("{dispositivi} PC o telefoni attivati"))]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        let nome = u.nome.clone();
+        self.db.transaction(|d| {
+            d.exec("DELETE FROM sessioni WHERE utente=?1", params![utente])?;
+            d.exec("DELETE FROM codici_attivazione WHERE utente=?1", params![utente])?;
+            d.exec("DELETE FROM utenti WHERE uuid=?1", params![utente])?;
+            Ok(())
+        })?;
+        Ok(nome)
+    }
+
     // ---- password e sessioni delle pagine ----
 
     /// Dà all'utente una password provvisoria (la dice l'amministratore): la
@@ -983,6 +1020,24 @@ mod prove {
         let c = a.crea_codice(&b.uuid, "PC").unwrap();
         assert!(a.attiva(&c, "pc2", "x").unwrap_err().contains("altro utente"));
         assert!(a.crea_codice("nessuno", "PC").is_err());
+    }
+
+    #[test]
+    fn elimina_utente() {
+        let a = ArchivioServer::apri(Db::memory().unwrap()).unwrap();
+        let x = a.nuovo_utente("Prova Uno", "Tecnico").unwrap();
+        a.crea_codice(&x.uuid, "PC").unwrap();
+        assert_eq!(a.elimina_utente(&x.uuid, "").unwrap(), "Prova Uno");
+        assert!(a.utenti().unwrap().iter().all(|u| u.uuid != x.uuid));
+        // con un PC attivato (o note, o dati) non si elimina: si disattiva
+        attivato(&a);
+        assert!(a.elimina_utente("u1", "").unwrap_err().contains("attivati"));
+        // non sé stessi, non l'unico Amministratore
+        let ad = a.nuovo_utente("Capo", "Amministratore").unwrap();
+        assert!(a.elimina_utente(&ad.uuid, &ad.uuid).unwrap_err().contains("te stesso"));
+        if a.utenti().unwrap().iter().filter(|u| u.attivo && u.ruolo == "Amministratore").count() == 1 {
+            assert!(a.elimina_utente(&ad.uuid, "").unwrap_err().contains("unico Amministratore"));
+        }
     }
 
     #[test]

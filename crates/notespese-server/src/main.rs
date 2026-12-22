@@ -476,6 +476,10 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
             }
         }
+        ("POST", "/utenti/elimina") if puo(Permesso::Utenti) => match a.elimina_utente(&campo("id"), &ruolo.utente) {
+            Ok(nome) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url(&format!("Utente {nome} eliminato.")))),
+            Err(e) => Risposta::vai(&format!("/utenti?modifica={}&errore={}", codifica_url(&campo("id")), codifica_url(&e))),
+        },
         ("POST", "/utenti/modifica") if puo(Permesso::Utenti) => {
             let id = campo("id");
             match a.modifica_utente(&id, &campo("nome"), &campo("email"), &campo("ruolo"), campo("attivo") == "1") {
@@ -629,6 +633,18 @@ mod prove {
         // esci: la sessione non vale più
         chiedi(porta, "GET", "/esci", &cookie, "");
         assert!(chiedi(porta, "GET", "/home", &cookie, "").contains("type=\"password\""));
+        // utente creato per sbaglio: dalla matita, «Elimina utente»
+        post(porta, "/utenti/nuovo", "amministratore", "nome=Da+Togliere&ruolo=Tecnico");
+        let pagina = get(porta, "/utenti", "amministratore").1;
+        let idt = {
+            let j = pagina.find("Da Togliere").unwrap();
+            let k = pagina[..j].rfind("/utenti?modifica=").unwrap() + 17;
+            pagina[k..].split('"').next().unwrap().to_string()
+        };
+        assert!(get(porta, &format!("/utenti?modifica={idt}"), "amministratore").1.contains("Elimina utente"));
+        let r = post(porta, "/utenti/elimina", "amministratore", &format!("id={idt}")).1;
+        assert!(notespese_core::invio::decodifica_url(&r).contains("Da Togliere eliminato"), "{r}");
+        assert!(!get(porta, "/utenti", "amministratore").1.contains("Da Togliere"));
         // un gettone inventato non entra
         assert!(chiedi(porta, "GET", "/utenti", &format!("sessione={}", "a".repeat(64)), "").contains("type=\"password\""));
     }

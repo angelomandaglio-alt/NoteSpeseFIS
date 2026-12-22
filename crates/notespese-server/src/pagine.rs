@@ -565,8 +565,12 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
             <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 200px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\">{}</select></label>
             <label style=\"display:flex;align-items:center;gap:8px;height:40px;font-size:15px\"><input type=\"checkbox\" name=\"attivo\" value=\"1\"{} style=\"width:20px;height:20px\">Utente attivo</label>
             <button class=\"btn-verde\">Salva</button><a class=\"btn-bianco\" href=\"/utenti\" style=\"display:inline-flex;align-items:center;padding:0 14px;height:40px;border-radius:8px;text-decoration:none\">Annulla</a>
-            <span class=\"sotto\" style=\"flex:1 1 100%\">Togli «Utente attivo» per chi lascia l'azienda: non entra più, i suoi PC e telefoni si bloccano e le sue note restano in archivio.</span></form>",
-            h(&u.uuid), h(&u.nome), h(&u.nome), h(&u.email), opzioni_ruolo(&u.ruolo), if u.attivo { " checked" } else { "" }
+            <span class=\"sotto\" style=\"flex:1 1 100%\">Togli «Utente attivo» per chi lascia l'azienda: non entra più, i suoi PC e telefoni si bloccano e le sue note restano in archivio.</span></form>
+            <form class=\"azioni\" method=\"post\" action=\"/utenti/elimina\" onsubmit=\"return confirm('Eliminare {}? Non si torna indietro.')\" style=\"margin-top:-6px\"><input type=\"hidden\" name=\"id\" value=\"{}\">
+            <span class=\"sotto\" style=\"flex:1 1 300px\">Creato per sbaglio o mai usato? Si elimina solo se non ha note, dati sincronizzati né PC o telefoni attivati.</span>
+            <button class=\"btn-rosso\">Elimina utente</button></form>",
+            h(&u.uuid), h(&u.nome), h(&u.nome), h(&u.email), opzioni_ruolo(&u.ruolo), if u.attivo { " checked" } else { "" },
+            h(&u.nome.replace('\'', " ")), h(&u.uuid)
         ),
         None => String::new(),
     };
