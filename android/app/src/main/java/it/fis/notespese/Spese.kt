@@ -246,9 +246,11 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
             }
             if (errore.isNotEmpty()) Text(errore, color = Tema.avviso, fontSize = 15.sp)
             if (aperta) {
-                Button(onClick = { nuovoScontrino() }, enabled = lettura.isEmpty(), modifier = Modifier.fillMaxWidth().height(118.dp), shape = RoundedCornerShape(20.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icone.fotocamera, null, tint = Color.White, modifier = Modifier.size(44.dp))
+                // altezza e spazi calcolati perché le tre righe stiano tutte dentro
+                Button(onClick = { nuovoScontrino() }, enabled = lettura.isEmpty(), modifier = Modifier.fillMaxWidth().heightIn(min = 136.dp),
+                    shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icone.fotocamera, null, tint = Color.White, modifier = Modifier.size(42.dp))
                         Text("Nuovo scontrino", fontSize = 22.sp, fontWeight = FontWeight.Medium)
                         Text("foto dello scontrino", fontSize = 14.sp, color = Color(0xFFD6E4F5))
                     }
