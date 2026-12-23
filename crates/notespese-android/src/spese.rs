@@ -168,6 +168,9 @@ pub fn esegui(ar: &Archivio, comando: &str, a: &[(String, String)]) -> Option<Re
         "elimina_spesa" => elimina_spesa(ar, &campo(a, "uuid")),
         "allega" => allega(ar, a),
         "elimina_foto" => elimina_foto(ar, &campo(a, "uuid")),
+        // trasferta senza spese (es. solo foglio ore dal PC): si chiude senza nota
+        "chiudi_senza_spese" => ar.chiudi_senza_spese(&campo(a, "uuid")).map(|_| String::new()),
+        "riapri_trasferta" => ar.riapri_trasferta(&campo(a, "uuid")).map(|_| String::new()),
         _ => return None,
     };
     Some(r)
@@ -186,6 +189,8 @@ fn trasferta(ar: &Archivio, uuid: &str) -> Result<String, String> {
         ("dal", t.partenza.formato_it()),
         ("al", t.ritorno.map(|r| r.formato_it()).unwrap_or_default()),
         ("modificabile", if modificabile(ar, uuid)? { "1" } else { "0" }.into()),
+        // chiusa senza nota (si può riaprire)
+        ("chiusa", if t.stato == notespese_core::modelli::StatoTrasferta::Chiusa && stato.as_ref().map_or(true, |s| s.stato == "Respinta") { "1" } else { "0" }.into()),
         ("spese", ar.spese(uuid)?.len().to_string()),
         ("percorsi", ar.percorsi(uuid)?.len().to_string()),
         ("totale", euro(privato + carta)),

@@ -335,7 +335,9 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
         elenco = Nucleo.esegui("trasferte").map { leggiTrasferte(it) }.getOrDefault(emptyList())
         daAssegnare = pagamentiDaAssegnare().size
     }
-    val aperte = elenco.filter { !it.inviata }
+    // chiuse senza nota (es. solo foglio ore): non stanno più tra le aperte
+    val aperte = elenco.filter { !it.inviata && !it.stato.startsWith("Chiusa") }
+    val chiuse = elenco.filter { !it.inviata && it.stato.startsWith("Chiusa") }
     val inviate = elenco.filter { it.inviata }
     val oggi = aperte.firstOrNull { it.inCorsoOggi() }?.uuid
     Column(Modifier.fillMaxSize().background(Tema.sfondo).systemBarsPadding()) {
@@ -344,7 +346,7 @@ fun Trasferte(nome: String, menu: (Schermo) -> Unit, modifica: (String) -> Unit,
             if (Aggiornamento.disponibile != null) item { AvvisoAggiornamento() }
             if (daAssegnare > 0) item { RiquadroDaAssegnare(daAssegnare) { menu(Schermo.DaAssegnare) } }
             if (elenco.isEmpty()) item { Text(if (Avvio.sincronizzando) "Sincronizzo…" else "Nessuna trasferta: creane una con «+ Nuova trasferta», o arrivano dal PC con la sincronizzazione.", color = Tema.grigio, fontSize = 16.sp) }
-            listOf("APERTE" to aperte, "INVIATE" to inviate).forEach { (gruppo, lista) ->
+            listOf("APERTE" to aperte, "INVIATE" to inviate, "CHIUSE SENZA SPESE" to chiuse).forEach { (gruppo, lista) ->
                 if (lista.isNotEmpty()) item(key = gruppo) { Text(gruppo, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Tema.grigio, modifier = Modifier.padding(top = 6.dp)) }
                 items(lista, key = { it.uuid }) { t -> RigaTrasferta(t, t.uuid == oggi, { modifica(t.uuid) }) { apri(t.uuid) } }
             }

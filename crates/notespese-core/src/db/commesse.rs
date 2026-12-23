@@ -193,6 +193,35 @@ impl Archivio {
             .map(|r| Self::trasferta_da_riga(&r)))
     }
 
+    /// Una trasferta aperta senza spese né percorsi in auto (es. creata dal PC
+    /// solo per il foglio ore) si chiude senza mandare la nota spese: non c'è
+    /// niente da rimborsare. Uguale su PC e telefono.
+    pub fn chiudi_senza_spese(&self, uuid: &str) -> Result<(), String> {
+        let mut t = self.trasferta(uuid)?.ok_or("trasferta non trovata")?;
+        if t.stato != StatoTrasferta::Aperta {
+            return Err("la trasferta non è aperta".into());
+        }
+        if !self.spese(uuid)?.is_empty() || !self.percorsi(uuid)?.is_empty() {
+            return Err("la trasferta ha spese o percorsi: si chiude inviando la nota spese".into());
+        }
+        t.stato = StatoTrasferta::Chiusa;
+        self.salva_trasferta(&mut t)
+    }
+
+    /// Riapre una trasferta chiusa senza nota spese (chiusa per sbaglio).
+    /// Con la nota inviata (e non respinta) no: decide l'ufficio.
+    pub fn riapri_trasferta(&self, uuid: &str) -> Result<(), String> {
+        let mut t = self.trasferta(uuid)?.ok_or("trasferta non trovata")?;
+        if self.stato_server(uuid)?.is_some_and(|s| s.stato != "Respinta") {
+            return Err("la nota spese è già all'ufficio: non si riapre da qui".into());
+        }
+        if t.stato != StatoTrasferta::Chiusa {
+            return Err("la trasferta non è chiusa".into());
+        }
+        t.stato = StatoTrasferta::Aperta;
+        self.salva_trasferta(&mut t)
+    }
+
     pub fn salva_trasferta(&self, t: &mut Trasferta) -> Result<(), String> {
         // la trasferta è dell'utente di questo dispositivo
         if t.persona.is_empty() {
@@ -248,6 +277,26 @@ mod tests {
 
     fn d(a: i32, m: u32, g: u32) -> Data {
         Data::new(a, m, g).unwrap()
+    }
+
+    #[test]
+    fn chiusa_senza_spese() {
+        let a = Archivio::memoria().unwrap();
+        let mut c = Commessa { numero: "24010".into(), ..Default::default() };
+        a.salva_commessa(&mut c).unwrap();
+        // trasferta solo per il foglio ore: si chiude senza nota spese, e si riapre
+        let mut t = Trasferta::nuova(&c.uuid, "", d(2026, 12, 15), "IT");
+        a.salva_trasferta(&mut t).unwrap();
+        a.chiudi_senza_spese(&t.uuid).unwrap();
+        assert_eq!(a.trasferta(&t.uuid).unwrap().unwrap().stato, StatoTrasferta::Chiusa);
+        assert!(a.chiudi_senza_spese(&t.uuid).is_err(), "già chiusa");
+        a.riapri_trasferta(&t.uuid).unwrap();
+        assert_eq!(a.trasferta(&t.uuid).unwrap().unwrap().stato, StatoTrasferta::Aperta);
+        // con una spesa no: si chiude inviando la nota
+        let mut sp = Spesa::nuova(&t.uuid, d(2026, 12, 15));
+        sp.importo = 1000;
+        a.salva_spesa(&mut sp).unwrap();
+        assert!(a.chiudi_senza_spese(&t.uuid).unwrap_err().contains("nota spese"));
     }
 
     #[test]

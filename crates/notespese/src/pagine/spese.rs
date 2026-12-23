@@ -477,6 +477,31 @@ impl PaginaSpese {
                 }
                 if spese.is_empty() {
                     ui.label(RichText::new("Nessuna spesa: premi «Nuova spesa».").weak());
+                    // senza spese né percorsi (es. solo foglio ore): si chiude senza nota spese
+                    if !stampabile && tr.stato == StatoTrasferta::Aperta {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button("Chiudi senza spese")
+                                .on_hover_text("La trasferta non ha spese né percorsi: si chiude senza mandare la nota spese (si può riaprire)")
+                                .clicked()
+                            {
+                                match a.chiudi_senza_spese(&tr.uuid) {
+                                    Ok(()) => stato.ok("Trasferta chiusa senza spese"),
+                                    Err(e) => stato.errore(e),
+                                }
+                            }
+                        });
+                    } else if tr.stato == StatoTrasferta::Chiusa && !stampabile {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Trasferta chiusa senza spese.").weak());
+                            if ui.button("Riapri").clicked() {
+                                match a.riapri_trasferta(&tr.uuid) {
+                                    Ok(()) => stato.ok("Trasferta riaperta"),
+                                    Err(e) => stato.errore(e),
+                                }
+                            }
+                        });
+                    }
                 }
             });
 

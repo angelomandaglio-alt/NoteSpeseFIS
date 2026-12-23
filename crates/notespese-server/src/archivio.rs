@@ -193,6 +193,7 @@ impl ArchivioServer {
         let a = ArchivioServer { db, percorso: Default::default() };
         a.crea_tabella_commesse()?;
         a.crea_tabelle_ruoli()?;
+        a.sistema_ruolo_it()?;
         a.ripara_clienti()?;
         Ok(a)
     }

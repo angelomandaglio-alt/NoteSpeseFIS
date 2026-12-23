@@ -21,13 +21,16 @@ pub enum Permesso {
     Utenti,
     Ruoli,
     Server,
+    /// Collegamento sicuro: per l'IT, che aggiunge i telefoni al WireGuard
+    /// senza poter gestire utenti né server.
+    Vpn,
 }
 
 /// I ruoli di serie (i tecnici usano PC e telefono, non le pagine).
 pub const DI_SERIE: [&str; 4] = ["Tecnico", "Responsabile", "Amministrazione", "Amministratore"];
 
 impl Permesso {
-    pub const TUTTI: [Permesso; 8] = [
+    pub const TUTTI: [Permesso; 9] = [
         Permesso::NoteVedi,
         Permesso::NoteApprova,
         Permesso::NoteRimborsa,
@@ -36,6 +39,7 @@ impl Permesso {
         Permesso::Utenti,
         Permesso::Ruoli,
         Permesso::Server,
+        Permesso::Vpn,
     ];
 
     pub fn codice(self) -> &'static str {
@@ -48,6 +52,7 @@ impl Permesso {
             Permesso::Utenti => "utenti",
             Permesso::Ruoli => "ruoli",
             Permesso::Server => "server",
+            Permesso::Vpn => "vpn",
         }
     }
 
@@ -65,6 +70,7 @@ impl Permesso {
             Permesso::Utenti => "Utenti e dispositivi",
             Permesso::Ruoli => "Ruoli e permessi",
             Permesso::Server => "Server, backup e app dei telefoni",
+            Permesso::Vpn => "Collegamento sicuro (VPN): telefoni da aggiungere al WireGuard e dati del WireGuard",
         }
     }
 
@@ -74,7 +80,9 @@ impl Permesso {
         match ruolo {
             "Responsabile" => matches!(self, NoteVedi | NoteApprova | Commesse | Proposte),
             "Amministrazione" => matches!(self, NoteVedi | NoteRimborsa | Commesse | Proposte),
-            "Amministratore" => matches!(self, NoteVedi | Utenti | Ruoli | Server),
+            "Amministratore" => matches!(self, NoteVedi | Utenti | Ruoli | Server | Vpn),
+            // l'IT aggiunge i telefoni al WireGuard, senza altri poteri
+            "IT" => matches!(self, Vpn),
             _ => false,
         }
     }
@@ -122,6 +130,23 @@ impl ArchivioServer {
             }
         }
         Ok(t)
+    }
+
+    /// Il ruolo «IT» creato prima del permesso VPN aveva «Utenti e
+    /// dispositivi»: ora ha solo il collegamento sicuro (una volta sola).
+    pub(crate) fn sistema_ruolo_it(&self) -> Result<(), String> {
+        if self.impostazione("ruolo_it_vpn").is_some() {
+            return Ok(());
+        }
+        if let Some(it) = self.ruoli()?.into_iter().find(|r| r.eq_ignore_ascii_case("IT")) {
+            self.db.transaction(|d| {
+                for p in Permesso::TUTTI {
+                    d.exec("INSERT OR REPLACE INTO permessi(ruolo,permesso,si) VALUES(?1,?2,?3)", params![it.as_str(), p.codice(), p == Permesso::Vpn])?;
+                }
+                Ok(())
+            })?;
+        }
+        self.imposta("ruolo_it_vpn", "1")
     }
 
     /// Cosa può fare un ruolo (per le pagine).

@@ -57,8 +57,10 @@ impl Ruolo {
             "/utenti"
         } else if self.puo(Permesso::Ruoli) {
             "/ruoli"
-        } else {
+        } else if self.puo(Permesso::Server) {
             "/server"
+        } else {
+            "/vpn"
         }
     }
     /// Stati delle note nella Home: da approvare e/o da rimborsare.
@@ -188,6 +190,10 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
     }
     if r.puo(Permesso::Server) {
         voci.push(("server", "/server", "Server e backup", 0));
+    }
+    if r.puo(Permesso::Vpn) {
+        let da_aggiungere = a.dispositivi().unwrap_or_default().iter().filter(|d| !d.bloccato && !d.wg_pubblica.is_empty() && !d.wg_aggiunto).count();
+        voci.push(("vpn", "/vpn", "Collegamento sicuro", da_aggiungere));
     }
     let menu: String = voci
         .iter()
@@ -492,7 +498,7 @@ pub fn archivio(a: &ArchivioServer, r: Ruolo, filtro: &str) -> String {
 
 /// Collegamento sicuro del telefono: indirizzo, impronta e le righe [Peer]
 /// da incollare nel WireGuard dell'azienda.
-fn testo_wireguard(d: &Dispositivo, nome_utente: &str) -> String {
+fn testo_wireguard(d: &Dispositivo, nome_utente: &str, torna: &str) -> String {
     if d.wg_pubblica.is_empty() || d.bloccato {
         return String::new();
     }
@@ -508,15 +514,37 @@ fn testo_wireguard(d: &Dispositivo, nome_utente: &str) -> String {
         <div style=\"display:flex;flex-direction:column;gap:6px;margin-top:6px;max-width:460px\">
         <span class=\"sotto\" style=\"font-size:12px\">Prima di incollare, controlla che l'impronta sia uguale a quella sul telefono (Impostazioni › Collegamento sicuro).</span>
         <pre style=\"margin:0;background:#F4F6F9;border:1px solid #D5DCE5;border-radius:8px;padding:10px;font-size:12px;white-space:pre-wrap;user-select:all\">{}</pre>
-        <form method=\"post\" action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"aggiunto\" value=\"{}\"><button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form></div></details>",
+        <form method=\"post\" action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"torna\" value=\"{}\"><input type=\"hidden\" name=\"id\" value=\"{}\"><input type=\"hidden\" name=\"aggiunto\" value=\"{}\"><button class=\"{}\" style=\"height:32px;font-size:13px\">{}</button></form></div></details>",
         if d.wg_aggiunto { "" } else { " open" },
         h(&d.wg_ip),
         h(&impronta),
         h(&peer),
+        h(torna),
         h(&d.uuid),
         bottone.0,
         bottone.1,
         bottone.2
+    )
+}
+
+/// Dati del WireGuard dell'azienda (pagine Server e backup e Collegamento sicuro).
+fn modulo_wireguard(a: &ArchivioServer, torna: &str) -> String {
+    let wv = |k: &str| h(&a.impostazione(k).unwrap_or_default());
+    format!(
+        "<form class=\"azioni\" method=\"post\" action=\"/server/wireguard\" style=\"align-items:flex-end\"><input type=\"hidden\" name=\"torna\" value=\"{}\">
+        <span style=\"flex:1 1 100%;font-size:16px;font-weight:700\">Collegamento sicuro fuori sede (WireGuard dell'azienda) · {}</span>
+        <span class=\"sotto\" style=\"flex:1 1 100%;font-size:13px\">Solo dati pubblici: la chiave privata del WireGuard non va scritta qui. I telefoni li ricevono quando si attivano o sincronizzano in ufficio; il peer di ogni telefono lo aggiungi tu (pagina Collegamento sicuro o Utenti). Tutto vuoto = spento.</span>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 260px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo pubblico e porta (Endpoint)</span><input name=\"endpoint\" value=\"{}\" placeholder=\"vpn.azienda.it:51820\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 380px\"><span style=\"font-size:13px;font-weight:700\">Chiave PUBBLICA del WireGuard</span><input name=\"chiave\" value=\"{}\" placeholder=\"44 caratteri, finisce con =\" style=\"font-family:Consolas,monospace\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Reti dell'ufficio da raggiungere</span><input name=\"reti\" value=\"{}\" placeholder=\"168.68.88.0/24\"></label>
+        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Indirizzi del tunnel per i telefoni</span><input name=\"pool\" value=\"{}\" placeholder=\"10.10.1.20-10.10.1.99\"></label>
+        <button class=\"btn-verde\">Salva</button></form>",
+        h(torna),
+        if a.wireguard_azienda().is_some() { "<span class=\"ok\">acceso</span>" } else { "<span class=\"grigio\">spento</span>" },
+        wv("wg_endpoint"),
+        wv("wg_chiave"),
+        wv("wg_reti"),
+        wv("wg_pool")
     )
 }
 
@@ -579,7 +607,7 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
         .map(|u| {
             let suoi: Vec<&Dispositivo> = dispositivi.iter().filter(|d| d.utente == u.uuid).collect();
             let pc: String = suoi.iter().filter(|d| d.tipo == "PC").map(|d| testo_dispositivo(d)).collect::<Vec<_>>().join("<hr style=\"border:0;border-top:1px solid #E3E8EE\">");
-            let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| format!("{}{}", testo_dispositivo(d), testo_wireguard(d, &u.nome))).collect();
+            let tel: String = suoi.iter().filter(|d| d.tipo != "PC").map(|d| format!("{}{}", testo_dispositivo(d), testo_wireguard(d, &u.nome, "/utenti"))).collect();
             let attiva = format!(
                 "<form method=\"post\" action=\"/utenti/codice\" style=\"margin-top:6px\"><input type=\"hidden\" name=\"id\" value=\"{}\"><button style=\"height:32px;font-size:13px\">Codice per attivare il PC</button></form>",
                 h(&u.uuid)
@@ -794,22 +822,7 @@ pub fn server(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> Strin
         <button class=\"btn-bianco\">Scarica l'ultima da GitHub</button></form>",
         h(&crate::app::cartella(&a.percorso).display().to_string())
     );
-    let wv = |k: &str| h(&a.impostazione(k).unwrap_or_default());
-    let wireguard = format!(
-        "<form class=\"azioni\" method=\"post\" action=\"/server/wireguard\" style=\"align-items:flex-end\">
-        <span style=\"flex:1 1 100%;font-size:16px;font-weight:700\">Collegamento sicuro fuori sede (WireGuard dell'azienda) · {}</span>
-        <span class=\"sotto\" style=\"flex:1 1 100%;font-size:13px\">Solo dati pubblici: la chiave privata del WireGuard non va scritta qui. I telefoni li ricevono quando si attivano o sincronizzano in ufficio; il peer di ogni telefono lo aggiungi tu (pagina Utenti). Tutto vuoto = spento.</span>
-        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 260px\"><span style=\"font-size:13px;font-weight:700\">Indirizzo pubblico e porta (Endpoint)</span><input name=\"endpoint\" value=\"{}\" placeholder=\"vpn.azienda.it:51820\"></label>
-        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 380px\"><span style=\"font-size:13px;font-weight:700\">Chiave PUBBLICA del WireGuard</span><input name=\"chiave\" value=\"{}\" placeholder=\"44 caratteri, finisce con =\" style=\"font-family:Consolas,monospace\"></label>
-        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Reti dell'ufficio da raggiungere</span><input name=\"reti\" value=\"{}\" placeholder=\"168.68.88.0/24\"></label>
-        <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Indirizzi del tunnel per i telefoni</span><input name=\"pool\" value=\"{}\" placeholder=\"10.10.1.20-10.10.1.99\"></label>
-        <button class=\"btn-verde\">Salva</button></form>",
-        if a.wireguard_azienda().is_some() { "<span class=\"ok\">acceso</span>" } else { "<span class=\"grigio\">spento</span>" },
-        wv("wg_endpoint"),
-        wv("wg_chiave"),
-        wv("wg_reti"),
-        wv("wg_pool")
-    );
+    let wireguard = modulo_wireguard(a, "/server");
     let porta_scelta = h(&a.impostazione("porta_scelta").unwrap_or_default());
     let porta_ora = h(&a.impostazione("ascolto_porta").unwrap_or_else(|| "8080".into()));
     let contenuto = format!(
@@ -943,4 +956,37 @@ pub fn commesse(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str, nuova:
         <div class=\"carta\"><table><tr><th></th><th>Numero</th><th>Cliente / impianto</th><th>Località</th><th>Paese</th><th>Tecnici e trasferte</th><th>Stato</th><th></th></tr>{righe}</table>{vuota}</div>"
     );
     con_menu(a, r, "commesse", "Commesse", avviso, errore, &contenuto)
+}
+
+/// Collegamento sicuro (per l'IT): i dati del WireGuard dell'azienda e i
+/// telefoni da aggiungere, con impronta e [Peer]. Niente utenti né server.
+pub fn vpn(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
+    let utenti = a.utenti().unwrap_or_default();
+    let nome = |id: &str| utenti.iter().find(|u| u.uuid == id).map(|u| u.nome.clone()).unwrap_or_default();
+    let mut telefoni: Vec<Dispositivo> = a.dispositivi().unwrap_or_default().into_iter().filter(|d| d.tipo != "PC" && !d.bloccato && !d.wg_pubblica.is_empty()).collect();
+    // prima quelli da aggiungere
+    telefoni.sort_by_key(|d| (d.wg_aggiunto, nome(&d.utente)));
+    let righe: String = telefoni
+        .iter()
+        .map(|d| {
+            format!(
+                "<tr><td><b>{}</b><br><span class=\"grigio\">{}</span></td><td>{}</td></tr>",
+                h(&nome(&d.utente)),
+                h(&d.nome),
+                testo_wireguard(d, &nome(&d.utente), "/vpn")
+            )
+        })
+        .collect();
+    let elenco = if telefoni.is_empty() {
+        "<p class=\"sotto\">Nessun telefono ha ancora mandato la sua chiave: succede alla prima sincronizzazione in ufficio dopo che i dati del WireGuard sono salvati qui sopra.</p>".to_string()
+    } else {
+        format!("<table><thead><tr><th style=\"width:240px\">Utente e telefono</th><th>Collegamento sicuro</th></tr></thead><tbody>{righe}</tbody></table>")
+    };
+    let contenuto = format!(
+        "<div><h1>Collegamento sicuro</h1><p class=\"sotto\" style=\"margin:4px 0 0\">Per ogni telefono: confronta l'impronta con quella sul telefono (Impostazioni › Collegamento sicuro), incolla il [Peer] nel WireGuard, poi premi «Fatto».</p></div>
+        {}
+        {elenco}",
+        modulo_wireguard(a, "/vpn")
+    );
+    con_menu(a, r, "vpn", "Collegamento sicuro", avviso, errore, &contenuto)
 }

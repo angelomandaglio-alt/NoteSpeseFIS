@@ -279,8 +279,33 @@ fun SchermataTrasferta(uuid: String, vai: (Schermo) -> Unit, indietro: () -> Uni
                     Spacer(Modifier.width(10.dp))
                     Text("Percorso in auto", fontSize = 21.sp, fontWeight = FontWeight.Medium, color = Color(0xFF5E3F96))
                 }
+            } else if (t["chiusa"] == "1") {
+                Text("Trasferta chiusa senza nota spese.", fontSize = 15.sp, color = Color(0xFF1B3F66))
+                OutlinedButton(onClick = {
+                    Nucleo.esegui("riapri_trasferta", "uuid" to uuid).onSuccess { Avvio.versioneDati++ }.onFailure { errore = it.message ?: "" }
+                }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Tema.blu)) {
+                    Text("Riapri la trasferta", fontSize = 17.sp, color = Tema.blu)
+                }
             } else if (t.isNotEmpty()) {
                 Text("Nota spese inviata o trasferta chiusa: le spese si possono solo guardare.", fontSize = 15.sp, color = Color(0xFF1B3F66))
+            }
+            // nessuna spesa né percorso (es. creata dal PC solo per il foglio ore): si chiude senza nota
+            if (aperta && t["spese"] == "0" && t["percorsi"] == "0") {
+                var chiedi by remember { mutableStateOf(false) }
+                OutlinedButton(onClick = { chiedi = true }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, Color(0xFFB9C0C8)), colors = ButtonDefaults.outlinedButtonColors(containerColor = Color.White)) {
+                    Text("Chiudi senza spese", fontSize = 17.sp, color = Tema.testo)
+                }
+                if (chiedi) AlertDialog(
+                    onDismissRequest = { chiedi = false },
+                    title = { Text("Chiudere la trasferta senza spese?") },
+                    text = { Text("Non ha spese né percorsi: si chiude senza mandare la nota spese e passa tra le «chiuse senza spese». Se serve, la riapri.") },
+                    confirmButton = { TextButton(onClick = {
+                        chiedi = false
+                        Nucleo.esegui("chiudi_senza_spese", "uuid" to uuid).onSuccess { Avvio.versioneDati++; indietro() }.onFailure { errore = it.message ?: "" }
+                    }) { Text("Chiudi") } },
+                    dismissButton = { TextButton(onClick = { chiedi = false }) { Text("Annulla") } },
+                )
             }
             Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 VoceElenco("Spese della trasferta (${t["spese"].orEmpty()})") { vai(Schermo.Elenco(uuid)) }

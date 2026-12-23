@@ -438,10 +438,14 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 _ => Risposta::vai(&format!("/server?errore={}", codifica_url("La porta è un numero da 1024 a 65535 (es. 8081)."))),
             }
         }
-        ("POST", "/server/wireguard") if puo(Permesso::Server) => match a.salva_wireguard(&campo("endpoint"), &campo("chiave"), &campo("reti"), &campo("pool")) {
-            Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Collegamento sicuro salvato: i telefoni lo ricevono alla prossima sincronizzazione in ufficio."))),
-            Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
-        },
+        ("GET", "/vpn") if puo(Permesso::Vpn) => Risposta::html(pagine::vpn(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
+        ("POST", "/server/wireguard") if puo(Permesso::Server) || puo(Permesso::Vpn) => {
+            let torna = if campo("torna") == "/vpn" && puo(Permesso::Vpn) || !puo(Permesso::Server) { "/vpn" } else { "/server" };
+            match a.salva_wireguard(&campo("endpoint"), &campo("chiave"), &campo("reti"), &campo("pool")) {
+                Ok(()) => Risposta::vai(&format!("{torna}?avviso={}", codifica_url("Collegamento sicuro salvato: i telefoni lo ricevono alla prossima sincronizzazione in ufficio."))),
+                Err(e) => Risposta::vai(&format!("{torna}?errore={}", codifica_url(&e))),
+            }
+        }
         ("POST", "/server/indirizzo") if puo(Permesso::Server) => match a.imposta("indirizzo_telefoni", campo("indirizzo").trim()) {
             Ok(()) => Risposta::vai(&format!("/server?avviso={}", codifica_url("Indirizzo per i telefoni salvato."))),
             Err(e) => Risposta::vai(&format!("/server?errore={}", codifica_url(&e))),
@@ -450,14 +454,15 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             Ok(()) => Risposta::vai(&format!("/utenti?avviso={}", codifica_url("Ruolo salvato."))),
             Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
         },
-        ("POST", "/dispositivi/wireguard") if puo(Permesso::Utenti) => {
+        ("POST", "/dispositivi/wireguard") if puo(Permesso::Utenti) || puo(Permesso::Vpn) => {
             let aggiunto = campo("aggiunto") == "1";
+            let torna = if campo("torna") == "/vpn" && puo(Permesso::Vpn) || !puo(Permesso::Utenti) { "/vpn" } else { "/utenti" };
             match a.segna_wireguard(&campo("id"), aggiunto) {
                 Ok(()) => Risposta::vai(&format!(
-                    "/utenti?avviso={}",
+                    "{torna}?avviso={}",
                     codifica_url(if aggiunto { "Telefono segnato come aggiunto al WireGuard: fuori sede si collega." } else { "Telefono segnato come tolto dal WireGuard." })
                 )),
-                Err(e) => Risposta::vai(&format!("/utenti?errore={}", codifica_url(&e))),
+                Err(e) => Risposta::vai(&format!("{torna}?errore={}", codifica_url(&e))),
             }
         }
         ("POST", "/dispositivi/blocca") if puo(Permesso::Utenti) => {
@@ -650,6 +655,35 @@ mod prove {
     }
 
     #[test]
+    fn ruolo_it_solo_vpn() {
+        let porta = avvia();
+        post(porta, "/ruoli/aggiungi", "amministratore", "nome=IT");
+        // di serie l'IT ha solo il collegamento sicuro
+        let (c, r) = get(porta, "/", "IT");
+        assert!(c / 100 == 3 && r.contains("Location: /vpn"), "{r}");
+        let pagina = get(porta, "/vpn", "IT").1;
+        assert!(pagina.contains("Collegamento sicuro") && pagina.contains("Chiave PUBBLICA"), "{pagina}");
+        assert!(!pagina.contains("Utenti e dispositivi") && !pagina.contains("Server e backup"), "nel menu solo la sua pagina");
+        // utenti e server no: niente creazione di utenti
+        assert!(!get(porta, "/utenti", "IT").1.contains("Nuovo utente"));
+        assert!(!get(porta, "/server", "IT").1.contains("Porta del server"));
+        post(porta, "/utenti/nuovo", "IT", "nome=Intruso&ruolo=Amministratore");
+        assert!(!get(porta, "/utenti", "amministratore").1.contains("Intruso"));
+        // i dati del WireGuard sì, e si torna alla sua pagina
+        let k = "YhcMTe93x1gGRoieHCiKkzC0t9O46Tj8bKjFi7HoViM=";
+        let r = post(porta, "/server/wireguard", "IT", &format!("torna=%2Fvpn&endpoint=vpn.fis.it%3A51820&chiave={}&reti=168.68.88.0%2F24&pool=10.10.1.20-10.10.1.99", codifica_url(k))).1;
+        assert!(r.contains("Location: /vpn?avviso="), "{r}");
+        // un IT creato prima (con Utenti) passa al solo collegamento sicuro
+        let a = ArchivioServer::apri(notespese_core::sqlite::Db::memory().unwrap()).unwrap();
+        a.db.exec("DELETE FROM impostazioni WHERE chiave='ruolo_it_vpn'", &[]).unwrap();
+        a.aggiungi_ruolo("IT").unwrap();
+        a.db.exec("INSERT OR REPLACE INTO permessi(ruolo,permesso,si) VALUES('IT','utenti',1)", &[]).unwrap();
+        assert!(a.permessi_di("IT").contains(&Permesso::Utenti));
+        a.sistema_ruolo_it().unwrap();
+        assert_eq!(a.permessi_di("IT"), vec![Permesso::Vpn]);
+    }
+
+    #[test]
     fn pagine_del_collegamento_sicuro() {
         let porta = avvia();
         let url = format!("http://127.0.0.1:{porta}");
@@ -678,7 +712,7 @@ mod prove {
         let pagina = get(porta, "/utenti", "amministratore").1;
         assert!(pagina.contains("VPN da aggiungere") && pagina.contains("AllowedIPs = 10.10.1.20/32") && pagina.contains(&notespese_core::wireguard::impronta_chiave(k)), "{pagina}");
         // aggiunto, poi bloccato: ricorda di togliere il peer
-        let tel = pagina.split("action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"id\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+        let tel = pagina.split("action=\"/dispositivi/wireguard\"><input type=\"hidden\" name=\"torna\" value=\"/utenti\"><input type=\"hidden\" name=\"id\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
         post(porta, "/dispositivi/wireguard", "amministratore", &format!("id={tel}&aggiunto=1"));
         assert!(notespese_core::wireguard::registra(&url, &utente, "tel-prova", k).unwrap().unwrap().aggiunto);
         let r = post(porta, "/dispositivi/blocca", "amministratore", &format!("id={tel}&blocca=1")).1;
