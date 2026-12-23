@@ -112,6 +112,8 @@ impl PaginaCommesse {
             |ui| {
                 let t = Tabella::new(&[
                     ("", PulsanteModifica::LARGHEZZA),
+                    // pallino: una sola commessa scelta, quella delle trasferte qui sotto
+                    ("Scelta", 56.0),
                     ("Commessa", 110.0),
                     ("Cliente", 240.0),
                     ("Luogo", 200.0),
@@ -153,8 +155,20 @@ impl PaginaCommesse {
                                         self.tutte = false;
                                     }
                                 });
-                                // numero: sceglie la commessa e ne mostra le trasferte
+                                // pallino: la commessa scelta si vede subito
                                 Tabella::cella(ui, t.w(1), |ui| {
+                                    if ui
+                                        .radio(c.uuid == scelta, "")
+                                        .on_hover_text("Scegli questa commessa: qui sotto le sue trasferte")
+                                        .clicked()
+                                    {
+                                        self.scelta = c.uuid.clone();
+                                        self.trasferta = None;
+                                        self.tutte = false;
+                                    }
+                                });
+                                // numero: sceglie la commessa e ne mostra le trasferte
+                                Tabella::cella(ui, t.w(2), |ui| {
                                     let r = ui
                                         .selectable_label(
                                             c.uuid == scelta,
@@ -171,17 +185,17 @@ impl PaginaCommesse {
                                         self.tutte = false;
                                     }
                                 });
-                                Tabella::testo(ui, t.w(2), &cliente);
-                                Tabella::testo(ui, t.w(3), &c.luogo);
-                                Tabella::testo(ui, t.w(4), &c.paese);
+                                Tabella::testo(ui, t.w(3), &cliente);
+                                Tabella::testo(ui, t.w(4), &c.luogo);
+                                Tabella::testo(ui, t.w(5), &c.paese);
                                 let stato_testo = match (c.server, c.stato) {
                                     (true, StatoCommessa::Aperta) => "Attiva".to_string(),
                                     (true, _) => "Disattivata".to_string(),
                                     (false, s) => format!("Provvisoria · {}", s.nome().to_lowercase()),
                                 };
-                                Tabella::testo(ui, t.w(5), &stato_testo);
+                                Tabella::testo(ui, t.w(6), &stato_testo);
                                 let n = a.trasferte(&c.uuid).map(|v| v.len()).unwrap_or(0);
-                                Tabella::testo(ui, t.w(6), &n.to_string());
+                                Tabella::testo(ui, t.w(7), &n.to_string());
                             });
                             k += 1;
                         }
@@ -366,6 +380,16 @@ impl PaginaCommesse {
                     None => "Tutte le trasferte, dalla più recente".to_string(),
                 };
                 titolo_sezione(ui, &titolo);
+                // la commessa scelta, ben visibile (le nuove trasferte vanno su questa)
+                if let Some(c) = commessa_scelta {
+                    let dove = [a.nome_cliente(c), c.luogo.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
+                    ui.label(
+                        RichText::new(format!("Commessa scelta: {}{}", c.numero, if dove.is_empty() { String::new() } else { format!(" – {dove}") }))
+                            .size(16.0)
+                            .strong()
+                            .color(Tema::BLU),
+                    );
+                }
                 if let Some(c) = commessa_scelta {
                     if icone
                         .pulsante(ui, Icona::Aggiungi, "Nuova trasferta", true)
