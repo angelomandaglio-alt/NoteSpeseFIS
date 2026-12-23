@@ -462,7 +462,7 @@ pub fn dettaglio(a: &ArchivioServer, r: Ruolo, id: &str, errore: &str) -> Option
         <div><div class=\"t\">Stato commessa</div><div class=\"v\">{}</div></div>
         <div><div class=\"t\">Da rimborsare</div><div class=\"v rimb\" style=\"font-size:18px\">{}</div></div>
         <div><div class=\"t\">Carta aziendale</div><div class=\"v\" style=\"font-size:18px\">{}</div></div>
-        <div><div class=\"t\">Documento</div><a class=\"v\" href=\"/nota/pdf?id={id_url}\" target=\"_blank\">Apri il PDF della nota</a></div></div>
+        <div><div class=\"t\">Documento</div><a class=\"v\" href=\"/nota/pdf?id={id_url}\" target=\"_blank\">Apri il PDF della nota</a> · <a class=\"v\" href=\"/nota/excel?id={id_url}\">Scarica l'Excel</a></div></div>
         <div class=\"carta\"><div class=\"sezione\">Spese</div><table class=\"chiara\"><tr><th>Data</th><th>Esercente</th><th>Categoria</th><th>Pagamento</th><th class=\"n\">Importo</th><th class=\"n\">Euro</th><th>Controlli</th></tr>{spese}</table>{tabella_km}<div style=\"height:10px\"></div></div>
         {azioni}
         <div class=\"carta\" style=\"padding:4px 14px\"><div class=\"sezione\" style=\"padding-left:0\">Storia</div><ul style=\"margin:0 0 12px;padding-left:20px;line-height:1.7\">{storia}</ul></div>",
@@ -596,13 +596,14 @@ pub fn utenti(a: &ArchivioServer, r: Ruolo, modifica: &str, avviso: &str, errore
             <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 220px\"><span style=\"font-size:13px;font-weight:700\">Nome e cognome</span><input name=\"nome\" value=\"{}\" required></label>
             <label style=\"display:flex;flex-direction:column;gap:4px;flex:1 1 240px\"><span style=\"font-size:13px;font-weight:700\">Email</span><input name=\"email\" type=\"email\" value=\"{}\" placeholder=\"nome.cognome@fisimpianti.it\"></label>
             <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 200px\"><span style=\"font-size:13px;font-weight:700\">Ruolo</span><select name=\"ruolo\">{}</select></label>
+            <label style=\"display:flex;flex-direction:column;gap:4px;flex:0 1 220px\"><span style=\"font-size:13px;font-weight:700\">Qualifica per i clienti</span><input name=\"qualifica\" value=\"{}\" placeholder=\"es. Supervisor, Technician\"></label>
             <label style=\"display:flex;align-items:center;gap:8px;height:40px;font-size:15px\"><input type=\"checkbox\" name=\"attivo\" value=\"1\"{} style=\"width:20px;height:20px\">Utente attivo</label>
             <button class=\"btn-verde\">Salva</button><a class=\"btn-bianco\" href=\"/utenti\" style=\"display:inline-flex;align-items:center;padding:0 14px;height:40px;border-radius:8px;text-decoration:none\">Annulla</a>
             <span class=\"sotto\" style=\"flex:1 1 100%\">Togli «Utente attivo» per chi lascia l'azienda: non entra più, i suoi PC e telefoni si bloccano e le sue note restano in archivio.</span></form>
             <form class=\"azioni\" method=\"post\" action=\"/utenti/elimina\" onsubmit=\"return confirm('Eliminare {}? Non si torna indietro.')\" style=\"margin-top:-6px\"><input type=\"hidden\" name=\"id\" value=\"{}\">
             <span class=\"sotto\" style=\"flex:1 1 300px\">Creato per sbaglio o mai usato? Si elimina solo se non ha note, dati sincronizzati né PC o telefoni attivati.</span>
             <button class=\"btn-rosso\">Elimina utente</button></form>",
-            h(&u.uuid), h(&u.nome), h(&u.nome), h(&u.email), opzioni_ruolo(&u.ruolo), if u.attivo { " checked" } else { "" },
+            h(&u.uuid), h(&u.nome), h(&u.nome), h(&u.email), opzioni_ruolo(&u.ruolo), h(&a.qualifica(&u.uuid)), if u.attivo { " checked" } else { "" },
             h(&u.nome.replace('\'', " ")), h(&u.uuid)
         ),
         None => String::new(),
@@ -1150,10 +1151,12 @@ pub fn ore(a: &ArchivioServer, r: Ruolo, q: &dyn Fn(&str) -> String) -> String {
         <form method=\"get\" action=\"/ore\" style=\"display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end\">
         <input type=\"hidden\" name=\"modo\" value=\"{modo}\">{scelta}{scelta_persona}<button>Mostra</button><span style=\"flex:1\"></span>
         <a class=\"btn btn-bianco\" style=\"font-weight:700;color:#1F5FA8;border-color:#1F5FA8\" href=\"/ore/excel?{}\">Scarica Excel</a>
+        <a class=\"btn btn-bianco\" style=\"font-weight:700;color:#1F5FA8;border-color:#1F5FA8\" href=\"/ore/cliente?{}\" title=\"Un foglio per lavoratore: giorno, numero progressivo e ore di lavoro e viaggio (o day off). La qualifica si scrive in Utenti.\">Excel per il cliente</a>
         <a class=\"btn btn-bianco\" style=\"font-weight:700;color:#1F5FA8;border-color:#1F5FA8\" target=\"_blank\" href=\"/ore/pdf?{}\">Stampa PDF</a></form></div>
         <div style=\"font-size:18px;font-weight:700;color:#174A84\">{}</div>
         <div class=\"carta\">{tabella}</div>
-        <p class=\"sotto no-stampa\" style=\"font-size:13px;margin:0\">Ore in ore:minuti. «Giorni di trasferta»: tutti i giorni fuori sede, dalla partenza al rientro (o a oggi se è in corso), anche quelli di riposo. «di cui lavorati»: quelli con ore di lavoro o di viaggio. Il viaggio di sabato e nei festivi è nella sua colonna. «Stampa PDF» apre il riepilogo con le giornate di ognuno.</p>",
+        <p class=\"sotto no-stampa\" style=\"font-size:13px;margin:0\">Ore in ore:minuti. «Giorni di trasferta»: tutti i giorni fuori sede, dalla partenza al rientro (o a oggi se è in corso), anche quelli di riposo. «di cui lavorati»: quelli con ore di lavoro o di viaggio. Il viaggio di sabato e nei festivi è nella sua colonna. «Stampa PDF» apre il riepilogo con le giornate di ognuno. «Excel per il cliente»: un foglio per lavoratore con le ore di lavoro e viaggio di ogni giorno, in inglese; la qualifica (es. Supervisor) si scrive nella pagina Utenti.</p>",
+        base(&[]),
         base(&[]),
         base(&[]),
         h(&titolo)

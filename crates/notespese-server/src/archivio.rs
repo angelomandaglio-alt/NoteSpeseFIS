@@ -180,6 +180,10 @@ impl ArchivioServer {
         if !colonne_utenti.iter().any(|c| c == "password") {
             db.batch("ALTER TABLE utenti ADD COLUMN password TEXT NOT NULL DEFAULT ''; ALTER TABLE utenti ADD COLUMN provvisoria INTEGER NOT NULL DEFAULT 0")?;
         }
+        // qualifica per i clienti (Supervisor, Technician…): va nell'Excel delle ore
+        if !colonne_utenti.iter().any(|c| c == "qualifica") {
+            db.batch("ALTER TABLE utenti ADD COLUMN qualifica TEXT NOT NULL DEFAULT ''")?;
+        }
         db.batch("CREATE TABLE IF NOT EXISTS sessioni (gettone TEXT PRIMARY KEY, utente TEXT NOT NULL, scade INTEGER NOT NULL)")?;
         // collegamento sicuro dei telefoni (WireGuard)
         let colonne_disp: Vec<String> = db.query("PRAGMA table_info(dispositivi)", &[])?.iter().map(|r| r[1].as_string()).collect();
@@ -578,6 +582,43 @@ impl ArchivioServer {
 
     /// Nome, email, ruolo e se è attivo. Disattivato (ha lasciato l'azienda):
     /// tutti i suoi PC e telefoni si bloccano; le note restano in archivio.
+    /// Qualifica per i clienti (es. «Supervisor»).
+    pub fn qualifica(&self, utente: &str) -> String {
+        self.db.query_row("SELECT qualifica FROM utenti WHERE uuid=?1", params![utente]).ok().flatten().map(|r| s(&r, 0)).unwrap_or_default()
+    }
+
+    pub fn imposta_qualifica(&self, utente: &str, qualifica: &str) -> Result<(), String> {
+        let q = qualifica.split_whitespace().collect::<Vec<_>>().join(" ");
+        self.db.exec("UPDATE utenti SET qualifica=?2 WHERE uuid=?1", params![utente, q.as_str()]).map(|_| ())
+    }
+
+    /// Qualifica di ogni utente, per nome.
+    pub fn qualifiche(&self) -> std::collections::HashMap<String, String> {
+        self.db
+            .query("SELECT nome, qualifica FROM utenti", &[])
+            .map(|v| v.iter().map(|r| (s(r, 0), s(r, 1))).collect())
+            .unwrap_or_default()
+    }
+
+    /// Excel della nota spese, uguale a quello del PC: si ricostruisce
+    /// l'archivio del dipendente (in memoria) dai record che ha sincronizzato.
+    pub fn excel_nota(&self, trasferta: &str) -> Result<(Vec<u8>, String), String> {
+        let n = self.nota(trasferta)?.ok_or("nota non trovata")?;
+        let mut record = Vec::new();
+        for r in self.db.query("SELECT dati FROM record WHERE utente=?1", params![n.n.utente.as_str()])? {
+            if let Some(x) = notespese_core::sincro::Record::decodifica(&s(&r, 0)) {
+                record.push(x);
+            }
+        }
+        let a = notespese_core::db::Archivio::memoria()?;
+        a.applica_record(&record)?;
+        if a.trasferta(trasferta)?.is_none() {
+            return Err("i dati di questa trasferta non sono ancora sincronizzati: il dipendente deve sincronizzare il PC o il telefono".into());
+        }
+        let nome = notespese_core::documenti::nome_file_nota_spese_excel(&a, trasferta);
+        Ok((notespese_core::documenti::nota_spese_excel(&a, trasferta)?, nome))
+    }
+
     pub fn modifica_utente(&self, utente: &str, nome: &str, email: &str, ruolo: &str, attivo: bool) -> Result<Utente, String> {
         let nome = nome.split_whitespace().collect::<Vec<_>>().join(" ");
         if nome.is_empty() {
@@ -1000,6 +1041,30 @@ mod prove {
         a.db.exec("UPDATE utenti SET uuid='u1' WHERE uuid=?1", params![&u.uuid]).unwrap();
         let c = a.crea_codice("u1", "PC").unwrap();
         assert_eq!(a.attiva(&c.to_lowercase().replace('-', " "), "pc1", "FIS-PC-114").unwrap().uuid, "u1");
+    }
+
+    #[test]
+    fn excel_della_nota_dai_record() {
+        use notespese_core::modelli::{Commessa, Trasferta};
+        let a = ArchivioServer::apri(Db::memory().unwrap()).unwrap();
+        attivato(&a);
+        // il PC sincronizza commessa e trasferta, poi manda la nota
+        let pc = notespese_core::db::Archivio::memoria().unwrap();
+        let mut c = Commessa { numero: "23018".into(), luogo: "Chester".into(), ..Default::default() };
+        pc.salva_commessa(&mut c).unwrap();
+        let mut t = Trasferta::nuova(&c.uuid, "", notespese_core::data::Data::new(2026, 12, 1).unwrap(), "GB");
+        pc.salva_trasferta(&mut t).unwrap();
+        assert!(a.excel_nota(&t.uuid).unwrap_err().contains("non trovata"));
+        let (record, _) = pc.record_da_inviare().unwrap();
+        let righe: Vec<String> = record.iter().map(|r| r.codifica()).collect();
+        a.ricevi_record("u1", "pc1", &righe.join("\n")).unwrap();
+        a.ricevi(&nota(&t.uuid)).unwrap();
+        let (x, nome) = a.excel_nota(&t.uuid).unwrap();
+        assert!(x.starts_with(b"PK") && nome.ends_with(".xlsx"), "{nome}");
+        // qualifica per l'Excel delle ore del cliente
+        a.imposta_qualifica("u1", "  Supervisor ").unwrap();
+        assert_eq!(a.qualifica("u1"), "Supervisor");
+        assert_eq!(a.qualifiche().get("Angelo Mandaglio").map(String::as_str), Some("Supervisor"));
     }
 
     #[test]

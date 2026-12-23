@@ -309,11 +309,15 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         },
         ("GET", "/") => Risposta::vai(ruolo.prima_pagina()),
         // le note spese solo a chi ha un permesso sulle note (non, ad esempio, all'IT)
-        ("GET", "/home" | "/nota" | "/nota/pdf") if !ruolo.vede_note() => Risposta::vai(ruolo.prima_pagina()),
+        ("GET", "/home" | "/nota" | "/nota/pdf" | "/nota/excel") if !ruolo.vede_note() => Risposta::vai(ruolo.prima_pagina()),
         ("GET", "/home") => Risposta::html(pagine::home(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
         ("GET", "/nota") => match pagine::dettaglio(a, ruolo.clone(), &r.param("id"), &r.param("errore")) {
             Some(p) => Risposta::html(p),
             None => Risposta::testo(404, "nota non trovata"),
+        },
+        ("GET", "/nota/excel") => match a.excel_nota(&r.param("id")) {
+            Ok((dati, nome)) => Risposta::file(dati, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", &nome.replace('"', "")),
+            Err(e) => Risposta::vai(&format!("/nota?id={}&errore={}", codifica_url(&r.param("id")), codifica_url(&e))),
         },
         ("GET", "/nota/pdf") => match a.pdf(&r.param("id")) {
             Ok(Some(p)) if !p.is_empty() => Risposta::pdf(p, "nota-spese.pdf"),
@@ -440,7 +444,7 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
             }
         }
         ("GET", "/ore") if puo(Permesso::Ore) => Risposta::html(pagine::ore(a, ruolo.clone(), &|k| r.param(k))),
-        ("GET", "/ore/excel" | "/ore/pdf") if puo(Permesso::Ore) => {
+        ("GET", "/ore/excel" | "/ore/pdf" | "/ore/cliente") if puo(Permesso::Ore) => {
             let oggi = notespese_core::data::oggi();
             let trasferte = a.trasferte_ore().unwrap_or_default();
             let periodo = ore::periodo(&|k| r.param(k), oggi);
@@ -450,7 +454,18 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 .filter(|x| persona.is_empty() || x.persona == persona)
                 .collect();
             let titolo = notespese_core::riepilogo_ore::titolo(&periodo, &trasferte, oggi) + &if persona.is_empty() { String::new() } else { format!(" - {persona}") };
-            if r.percorso == "/ore/pdf" {
+            if r.percorso == "/ore/cliente" {
+                let q = a.qualifiche();
+                let nome = match (&periodo, righe.as_slice()) {
+                    (notespese_core::riepilogo_ore::Periodo::Trasferta(u), _) => trasferte.iter().find(|t| &t.uuid == u).map(|t| format!("Ore {}.xlsx", t.nome())).unwrap_or_else(|| "Ore.xlsx".into()),
+                    _ => "Ore per il cliente.xlsx".into(),
+                };
+                Risposta::file(
+                    notespese_core::riepilogo_ore::excel_cliente(&righe, &|p| q.get(p).cloned().unwrap_or_default()),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    &nome.replace(['/', '\\', '"'], "-"),
+                )
+            } else if r.percorso == "/ore/pdf" {
                 Risposta::pdf(notespese_core::riepilogo_ore::pdf(&righe, &titolo), "ore-di-trasferta.pdf")
             } else {
                 Risposta::file(notespese_core::riepilogo_ore::excel(&righe, &titolo), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "ore-di-trasferta.xlsx")
@@ -505,7 +520,7 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
         },
         ("POST", "/utenti/modifica") if puo(Permesso::Utenti) => {
             let id = campo("id");
-            match a.modifica_utente(&id, &campo("nome"), &campo("email"), &campo("ruolo"), campo("attivo") == "1") {
+            match a.modifica_utente(&id, &campo("nome"), &campo("email"), &campo("ruolo"), campo("attivo") == "1").and_then(|u| a.imposta_qualifica(&id, &campo("qualifica")).map(|_| u)) {
                 Ok(u) => Risposta::vai(&format!(
                     "/utenti?avviso={}",
                     codifica_url(&if u.attivo { format!("Utente {} salvato.", u.nome) } else { format!("{} disattivato: PC e telefono bloccati, le note restano in archivio.", u.nome) })
@@ -717,6 +732,8 @@ mod prove {
         };
         assert!(scarica("/ore/pdf?modo=mese", "Amministrazione").contains("%PDF"));
         assert!(scarica("/ore/excel?modo=mese", "amministratore").contains("ore-di-trasferta.xlsx"));
+        assert!(scarica("/ore/cliente?modo=mese", "Amministrazione").contains("PK"));
+        assert!(p.contains("Excel per il cliente"));
         // chi non ha il permesso non la vede
         assert!(!get(porta, "/ore", "Responsabile").1.contains("Giorni di"));
         assert!(!get(porta, "/home", "Responsabile").1.contains("Ore di trasferta"));

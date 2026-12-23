@@ -363,6 +363,63 @@ pub fn excel(righe: &[RigaPersona], titolo: &str) -> Vec<u8> {
     scrivi(&[r1, r2], titolo, "Note Spese FIS")
 }
 
+/// Excel semplice per il cliente: un foglio per lavoratore con nome e
+/// qualifica, poi ogni giorno di trasferta con il numero progressivo e le
+/// ore di lavoro e viaggio (o «day off»), come il foglio che chiedono i clienti.
+pub fn excel_cliente(righe: &[RigaPersona], qualifica: &dyn Fn(&str) -> String) -> Vec<u8> {
+    use crate::xlsx::{n, scrivi, t, vuota, Foglio, Stile};
+    const MESI: [&str; 12] = ["gen", "feb", "mar", "apr", "mag", "giu", "lug", "ago", "set", "ott", "nov", "dic"];
+    const SETT: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+    let mut fogli = Vec::new();
+    for r in righe {
+        let mut f = Foglio::new(&r.persona);
+        f.riga(vec![t(&r.persona, Stile::Grassetto), t(qualifica(&r.persona), Stile::Normale)]);
+        f.vuota();
+        f.riga(vec![vuota(Stile::Normale), vuota(Stile::Normale), vuota(Stile::Normale), t("Working/Travel", Stile::Grassetto)]);
+        f.riga(vec![vuota(Stile::Normale), vuota(Stile::Normale), vuota(Stile::Normale), t("hours per day", Stile::Grassetto)]);
+        // un giorno una volta sola, anche se ci sono due trasferte nello stesso giorno
+        let mut giorni: Vec<(Data, u32, bool, bool)> = Vec::new();
+        for g in &r.giornate {
+            match giorni.last_mut() {
+                Some(u) if u.0 == g.data => {
+                    u.1 += g.voci.totale();
+                    u.2 |= g.lavorata;
+                    u.3 |= g.errore.is_some();
+                }
+                _ => giorni.push((g.data, g.voci.totale(), g.lavorata, g.errore.is_some())),
+            }
+        }
+        let mut totale = 0u32;
+        for (k, (data, minuti, lavorata, errore)) in giorni.iter().enumerate() {
+            totale += minuti;
+            let ore = if *errore {
+                t("to check", Stile::Normale)
+            } else if !lavorata || *minuti == 0 {
+                t("day off", Stile::Normale)
+            } else {
+                // generale: «10» e «10,5» come nel foglio del cliente
+                n(*minuti as f64 / 60.0, Stile::Normale)
+            };
+            f.riga(vec![
+                t(format!("{:02}-{}", data.giorno, MESI[data.mese as usize - 1]), Stile::Normale),
+                t(SETT[data.settimana() as usize], Stile::Normale),
+                n((k + 1) as f64, Stile::Normale),
+                ore,
+            ]);
+        }
+        f.vuota();
+        f.riga(vec![t("Total hours", Stile::Grassetto), vuota(Stile::Normale), vuota(Stile::Normale), n(totale as f64 / 60.0, Stile::Grassetto)]);
+        f.colonne = vec![10.0, 7.0, 6.0, 16.0];
+        fogli.push(f);
+    }
+    if fogli.is_empty() {
+        let mut f = Foglio::new("Ore");
+        f.riga(vec![t("Nessun giorno di trasferta in questo periodo", Stile::Normale)]);
+        fogli.push(f);
+    }
+    scrivi(&fogli, "Working and travel hours", "FIS Impianti")
+}
+
 /// PDF del riepilogo (A4 orizzontale): la tabella per lavoratore, poi le
 /// giornate di ognuno. Lo stesso dal server e dal PC.
 pub fn pdf(righe: &[RigaPersona], titolo: &str) -> Vec<u8> {
@@ -569,6 +626,7 @@ mod tests {
         assert_eq!(totale(&r).0, 3);
         assert!(excel(&r, "prova").starts_with(b"PK"));
         assert!(pdf(&r, "prova").starts_with(b"%PDF"));
+        assert!(excel_cliente(&r, &|_| "Supervisor".into()).starts_with(b"PK"));
         assert_eq!(hm(510), "8:30");
     }
 
