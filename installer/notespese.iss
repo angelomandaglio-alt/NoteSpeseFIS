@@ -7,7 +7,7 @@
 
 #define AppName "Note Spese FIS"
 #define AppExe "notespese.exe"
-#define AppVersion "0.1.0"
+#define AppVersion "0.2.0"
 #define AppPublisher "FIS Impianti"
 
 [Setup]

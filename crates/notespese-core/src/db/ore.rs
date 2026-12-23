@@ -186,6 +186,51 @@ impl Archivio {
         Ok(out)
     }
 
+    /// Le trasferte di questo PC con i loro blocchi orari, per il riepilogo
+    /// delle ore (pagina «Ore di trasferta»): la persona è l'utente.
+    pub fn trasferte_ore(&self) -> Result<Vec<crate::riepilogo_ore::TrasfertaOre>, String> {
+        let persona = self.utente()?.map(|v| v.nome).unwrap_or_default();
+        let calendario = self.calendario()?;
+        let mut out = Vec::new();
+        for (t, numero) in self.tutte_le_trasferte(true)? {
+            let luogo = self
+                .db
+                .query_row("SELECT luogo FROM commesse WHERE uuid=?1", params![&t.commessa])?
+                .map(|r| s(&r, 0))
+                .filter(|l| !l.is_empty())
+                .map(|l| if t.paese.is_empty() { l } else { format!("{l} ({})", t.paese) })
+                .unwrap_or_else(|| t.paese.clone());
+            out.push(crate::riepilogo_ore::TrasfertaOre {
+                blocchi: self.blocchi(&t.uuid)?,
+                uuid: t.uuid,
+                persona: persona.clone(),
+                commessa: numero,
+                luogo,
+                partenza: t.partenza,
+                ritorno: t.ritorno,
+                calendario: calendario.clone(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Riepilogo delle proprie ore di trasferta (le stesse del server).
+    pub fn riepilogo_ore(&self, periodo: &crate::riepilogo_ore::Periodo) -> Result<(Vec<crate::riepilogo_ore::TrasfertaOre>, Vec<crate::riepilogo_ore::RigaPersona>), String> {
+        let trasferte = self.trasferte_ore()?;
+        let mut regole = std::collections::BTreeMap::new();
+        let oggi = crate::data::oggi();
+        if let Some((da, a)) = crate::riepilogo_ore::intervallo(periodo, &trasferte, oggi) {
+            // le regole del contratto possono cambiare nel tempo: una per giorno
+            let mut d = da;
+            while d <= a && regole.len() < 4000 {
+                regole.insert(d, self.regole(d)?);
+                d = d.piu_giorni(1);
+            }
+        }
+        let righe = crate::riepilogo_ore::calcola(&trasferte, periodo, &|d| regole.get(&d).cloned().unwrap_or_default(), oggi);
+        Ok((trasferte, righe))
+    }
+
 }
 
 #[cfg(test)]
@@ -240,6 +285,15 @@ mod tests {
         assert_eq!(a.blocchi(&t.uuid).unwrap().len(), 1);
         a.elimina_giornata(&t.uuid, lun).unwrap();
         assert!(a.blocchi(&t.uuid).unwrap().is_empty());
+        // riepilogo: la trasferta è ancora in corso, i giorni arrivano a oggi
+        t.ritorno = Some(d(2026, 10, 9));
+        a.salva_trasferta(&mut t).unwrap();
+        let mut b = BloccoOrario { uuid: String::new(), trasferta: t.uuid.clone(), giorno: lun, tipo: TipoBlocco::Lavoro, data_inizio: lun, inizio: 480, scarto_inizio: 60, data_fine: lun, fine: 1020, scarto_fine: 60, km: 0, mezzo: String::new(), note: String::new() };
+        a.salva_blocco(&mut b).unwrap();
+        let (tr, righe) = a.riepilogo_ore(&crate::riepilogo_ore::Periodo::Mese(2026, 10)).unwrap();
+        assert_eq!(tr.len(), 1);
+        assert_eq!(tr[0].nome(), "23018 GB");
+        assert_eq!((righe[0].giorni, righe[0].lavorati, righe[0].voci.ordinarie), (5, 1, 480));
         let ore = vec![ore[0].clone()];
         let o = ore[0].1.as_ref().unwrap();
         assert_eq!((o.ordinarie_lavoro, o.straordinario_prime, o.straordinario_successive), (480, 120, 90));

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use eframe::egui::{self, RichText};
 use notespese_core::db::Archivio;
 
-use crate::pagine::{Attivazione, PaginaAssenze, PaginaCarta, PaginaCommesse, PaginaElenchi, PaginaFoglioOre, PaginaRimborsi, PaginaSpese};
+use crate::pagine::{Attivazione, PaginaAssenze, PaginaCarta, PaginaCommesse, PaginaElenchi, PaginaFoglioOre, PaginaOreTrasferta, PaginaRimborsi, PaginaSpese};
 use crate::ui::{self, CambiaMaiuscole, Icona, Icone, Stato, Tema};
 
 /// Pagine della barra di navigazione.
@@ -18,17 +18,19 @@ enum Pagina {
     Carta,
     Rimborsi,
     FoglioOre,
+    OreTrasferta,
     Assenze,
     Impostazioni,
 }
 
 impl Pagina {
-    const TUTTE: [(Pagina, Icona, &'static str); 7] = [
+    const TUTTE: [(Pagina, Icona, &'static str); 8] = [
         (Pagina::Commesse, Icona::Cartella, "Commesse e trasferte"),
         (Pagina::Spese, Icona::Documento, "Spese"),
         (Pagina::Carta, Icona::Foglio, "Carta aziendale"),
         (Pagina::Rimborsi, Icona::Calcolatrice, "Rimborsi"),
         (Pagina::FoglioOre, Icona::Orologio, "Foglio ore"),
+        (Pagina::OreTrasferta, Icona::Calcolatrice, "Ore di trasferta"),
         (Pagina::Assenze, Icona::Ferie, "Ferie e permessi"),
         (Pagina::Impostazioni, Icona::Ingranaggi, "Impostazioni"),
     ];
@@ -51,6 +53,7 @@ pub struct NoteSpeseApp {
     commesse: PaginaCommesse,
     spese: PaginaSpese,
     foglio_ore: PaginaFoglioOre,
+    ore_trasferta: PaginaOreTrasferta,
     assenze: PaginaAssenze,
     elenchi: PaginaElenchi,
     carta: PaginaCarta,
@@ -132,6 +135,7 @@ impl NoteSpeseApp {
             commesse: PaginaCommesse::default(),
             spese: PaginaSpese::default(),
             foglio_ore: PaginaFoglioOre::default(),
+            ore_trasferta: PaginaOreTrasferta::default(),
             assenze: PaginaAssenze::default(),
             elenchi: PaginaElenchi::default(),
             carta: PaginaCarta::default(),
@@ -381,6 +385,7 @@ impl eframe::App for NoteSpeseApp {
                     self.foglio_ore
                         .mostra(ui, a, &self.icone, &mut self.stato, &mut self.trasferta)
                 }
+                Pagina::OreTrasferta => self.ore_trasferta.mostra(ui, a, &self.icone, &mut self.stato),
                 Pagina::Assenze => self.assenze.mostra(ui, a, &self.icone, &mut self.stato),
                 Pagina::Carta => self.carta.mostra(ui, a, &self.icone, &mut self.stato, &mut self.trasferta),
                 Pagina::Rimborsi => {

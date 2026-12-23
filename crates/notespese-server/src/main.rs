@@ -18,6 +18,7 @@ mod commesse;
 mod http;
 mod pagine;
 mod password;
+mod ore;
 mod ruoli;
 
 use std::net::{TcpListener, TcpStream};
@@ -438,6 +439,23 @@ pub fn instrada(a: &ArchivioServer, r: &Richiesta) -> Risposta {
                 _ => Risposta::vai(&format!("/server?errore={}", codifica_url("La porta è un numero da 1024 a 65535 (es. 8081)."))),
             }
         }
+        ("GET", "/ore") if puo(Permesso::Ore) => Risposta::html(pagine::ore(a, ruolo.clone(), &|k| r.param(k))),
+        ("GET", "/ore/excel" | "/ore/pdf") if puo(Permesso::Ore) => {
+            let oggi = notespese_core::data::oggi();
+            let trasferte = a.trasferte_ore().unwrap_or_default();
+            let periodo = ore::periodo(&|k| r.param(k), oggi);
+            let persona = r.param("persona");
+            let righe: Vec<_> = notespese_core::riepilogo_ore::calcola(&trasferte, &periodo, &|_| notespese_core::ore::Regole::default(), oggi)
+                .into_iter()
+                .filter(|x| persona.is_empty() || x.persona == persona)
+                .collect();
+            let titolo = notespese_core::riepilogo_ore::titolo(&periodo, &trasferte, oggi) + &if persona.is_empty() { String::new() } else { format!(" - {persona}") };
+            if r.percorso == "/ore/pdf" {
+                Risposta::pdf(notespese_core::riepilogo_ore::pdf(&righe, &titolo), "ore-di-trasferta.pdf")
+            } else {
+                Risposta::file(notespese_core::riepilogo_ore::excel(&righe, &titolo), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "ore-di-trasferta.xlsx")
+            }
+        }
         ("GET", "/vpn") if puo(Permesso::Vpn) => Risposta::html(pagine::vpn(a, ruolo.clone(), &r.param("avviso"), &r.param("errore"))),
         ("POST", "/server/wireguard") if puo(Permesso::Server) || puo(Permesso::Vpn) => {
             let torna = if campo("torna") == "/vpn" && puo(Permesso::Vpn) || !puo(Permesso::Server) { "/vpn" } else { "/server" };
@@ -681,6 +699,27 @@ mod prove {
         assert!(a.permessi_di("IT").contains(&Permesso::Utenti));
         a.sistema_ruolo_it().unwrap();
         assert_eq!(a.permessi_di("IT"), vec![Permesso::Vpn]);
+    }
+
+    #[test]
+    fn pagina_delle_ore() {
+        let porta = avvia();
+        let p = get(porta, "/ore?modo=anno&anno=2026", "Amministrazione").1;
+        assert!(p.contains("anno 2026") && p.contains("Nessun giorno di trasferta"), "{p}");
+        assert!(p.contains("href=\"/ore\">Ore di trasferta"), "nel menu");
+        // file: si leggono come byte
+        let scarica = |percorso: &str, ruolo: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", porta)).unwrap();
+            write!(s, "GET {percorso} HTTP/1.1\r\nHost: x\r\nCookie: ruolo={ruolo}\r\n\r\n").unwrap();
+            let mut b = Vec::new();
+            let _ = s.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).to_string()
+        };
+        assert!(scarica("/ore/pdf?modo=mese", "Amministrazione").contains("%PDF"));
+        assert!(scarica("/ore/excel?modo=mese", "amministratore").contains("ore-di-trasferta.xlsx"));
+        // chi non ha il permesso non la vede
+        assert!(!get(porta, "/ore", "Responsabile").1.contains("Giorni di"));
+        assert!(!get(porta, "/home", "Responsabile").1.contains("Ore di trasferta"));
     }
 
     #[test]

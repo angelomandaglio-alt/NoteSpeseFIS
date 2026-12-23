@@ -17,7 +17,7 @@ RUN cargo build --release --locked -p notespese-server
 FROM docker.io/library/debian:bookworm-slim
 # sqlite: database · curl: «Scarica da GitHub» dell'app dei telefoni
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libsqlite3-0 curl ca-certificates tzdata \
+ && apt-get install -y --no-install-recommends libsqlite3-0 curl ca-certificates tzdata fonts-liberation \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 1000 --home-dir /dati notespese \
  && mkdir /dati && chown notespese:notespese /dati

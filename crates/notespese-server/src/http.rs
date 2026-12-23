@@ -94,6 +94,11 @@ impl Risposta {
         }
     }
 
+    /// File da scaricare (Excel…).
+    pub fn file(dati: Vec<u8>, tipo: &'static str, nome: &str) -> Risposta {
+        Risposta { codice: 200, tipo, corpo: dati, altre: vec![("Content-Disposition".into(), format!("attachment; filename=\"{nome}\""))] }
+    }
+
     pub fn apk(dati: Vec<u8>) -> Risposta {
         Risposta {
             codice: 200,

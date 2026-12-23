@@ -14,6 +14,7 @@
 //! | [`calendario`]  | Feriale, sabato o festivo (festività italiane, patrono)        |
 //! | [`fuso`]        | Fusi orari e ora legale dei paesi                              |
 //! | [`ore`]         | Calcolo del foglio ore (ordinarie, viaggio, straordinari…)     |
+//! | [`riepilogo_ore`] | Ore e giorni di trasferta per lavoratore e periodo           |
 //! | [`documenti`]   | Stampe PDF: daily report                                       |
 //! | [`pdf`]         | `DocumentoPdf`: scrittura dei PDF (da PERES)                   |
 //! | [`png`], [`jpeg`], [`immagine`], [`deflate`] | Immagini e compressione (da PERES) |
@@ -54,6 +55,7 @@ pub mod marchio_dati;
 pub mod modelli;
 pub mod ocr;
 pub mod ore;
+pub mod riepilogo_ore;
 pub mod pdf;
 pub mod png;
 pub mod qr;

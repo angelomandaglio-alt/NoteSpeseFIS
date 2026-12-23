@@ -53,6 +53,8 @@ impl Ruolo {
             "/home"
         } else if self.puo(Permesso::Commesse) || self.puo(Permesso::Proposte) {
             "/commesse"
+        } else if self.puo(Permesso::Ore) {
+            "/ore"
         } else if self.puo(Permesso::Utenti) {
             "/utenti"
         } else if self.puo(Permesso::Ruoli) {
@@ -181,6 +183,9 @@ fn con_menu(a: &ArchivioServer, r: Ruolo, attiva: &str, titolo: &str, avviso: &s
     if r.puo(Permesso::Commesse) || r.puo(Permesso::Proposte) {
         let proposte = if r.puo(Permesso::Proposte) { a.proposte().map(|v| v.len()).unwrap_or(0) } else { 0 };
         voci.push(("commesse", "/commesse", "Commesse", proposte));
+    }
+    if r.puo(Permesso::Ore) {
+        voci.push(("ore", "/ore", "Ore di trasferta", 0));
     }
     if r.puo(Permesso::Utenti) {
         voci.push(("utenti", "/utenti", "Utenti e dispositivi", 0));
@@ -989,4 +994,169 @@ pub fn vpn(a: &ArchivioServer, r: Ruolo, avviso: &str, errore: &str) -> String {
         modulo_wireguard(a, "/vpn")
     );
     con_menu(a, r, "vpn", "Collegamento sicuro", avviso, errore, &contenuto)
+}
+
+/// Ore di trasferta di tutti i lavoratori (permesso «Ore»): per mese, anno,
+/// trasferta o periodo a scelta, con il dettaglio giorno per giorno.
+pub fn ore(a: &ArchivioServer, r: Ruolo, q: &dyn Fn(&str) -> String) -> String {
+    use notespese_core::riepilogo_ore::{self as ro, Periodo};
+    let oggi = notespese_core::data::oggi();
+    let trasferte = a.trasferte_ore().unwrap_or_default();
+    let periodo = crate::ore::periodo(q, oggi);
+    let persona = q("persona");
+    let aperto = q("aperto");
+    let righe: Vec<ro::RigaPersona> = ro::calcola(&trasferte, &periodo, &|_| notespese_core::ore::Regole::default(), oggi)
+        .into_iter()
+        .filter(|x| persona.is_empty() || x.persona == persona)
+        .collect();
+    let modo = match &periodo {
+        Periodo::Mese(..) => "mese",
+        Periodo::Anno(_) => "anno",
+        Periodo::Trasferta(_) => "trasferta",
+        Periodo::Intervallo(..) => "periodo",
+    };
+    // i parametri della pagina, per i collegamenti (Dettaglio, Excel, modi)
+    let base = |aggiunte: &[(&str, &str)]| -> String {
+        let mut v: Vec<(String, String)> = ["modo", "mese", "anno", "trasferta", "dal", "al", "persona"]
+            .iter()
+            .map(|k| (k.to_string(), if *k == "modo" { modo.to_string() } else { q(k) }))
+            .filter(|(_, x)| !x.is_empty())
+            .collect();
+        for (k, x) in aggiunte {
+            v.retain(|(kk, _)| kk != k);
+            v.push((k.to_string(), x.to_string()));
+        }
+        v.iter().map(|(k, x)| format!("{k}={}", notespese_core::invio::codifica_url(x))).collect::<Vec<_>>().join("&amp;")
+    };
+    const MESI: [&str; 12] = [
+        "gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre", "novembre", "dicembre",
+    ];
+    // mesi e anni in cui c'è una trasferta, più quello di oggi
+    let mut mesi: Vec<(i32, u32)> = vec![(oggi.anno, oggi.mese)];
+    for t in &trasferte {
+        let mut d = Data::new(t.partenza.anno, t.partenza.mese, 1).unwrap_or(t.partenza);
+        let fine = t.fine(oggi);
+        while d <= fine && mesi.len() < 600 {
+            mesi.push((d.anno, d.mese));
+            d = if d.mese == 12 { Data::new(d.anno + 1, 1, 1) } else { Data::new(d.anno, d.mese + 1, 1) }.unwrap_or(fine.piu_giorni(1));
+        }
+    }
+    mesi.sort();
+    mesi.dedup();
+    mesi.reverse();
+    let mut anni: Vec<i32> = mesi.iter().map(|m| m.0).collect();
+    anni.dedup();
+    let opzione = |valore: &str, testo: &str, scelto: bool| format!("<option value=\"{}\"{}>{}</option>", h(valore), if scelto { " selected" } else { "" }, h(testo));
+    let campo = |etichetta: &str, dentro: String| format!("<label style=\"display:flex;flex-direction:column;gap:4px\"><span style=\"font-size:13px;font-weight:700\">{etichetta}</span>{dentro}</label>");
+    let scelta = match &periodo {
+        Periodo::Mese(aa, mm) => campo(
+            "Mese",
+            format!(
+                "<select name=\"mese\" onchange=\"this.form.submit()\" style=\"min-width:200px\">{}</select>",
+                mesi.iter().map(|(x, y)| opzione(&format!("{x}-{y:02}"), &format!("{} {x}", MESI[*y as usize - 1]), (x, y) == (aa, mm))).collect::<String>()
+            ),
+        ),
+        Periodo::Anno(aa) => campo(
+            "Anno",
+            format!("<select name=\"anno\" onchange=\"this.form.submit()\" style=\"min-width:140px\">{}</select>", anni.iter().map(|x| opzione(&x.to_string(), &x.to_string(), x == aa)).collect::<String>()),
+        ),
+        Periodo::Trasferta(u) => campo(
+            "Trasferta",
+            format!(
+                "<select name=\"trasferta\" onchange=\"this.form.submit()\" style=\"min-width:380px\">{}</select>",
+                trasferte.iter().map(|t| opzione(&t.uuid, &format!("{} · dal {} · {}", t.nome(), t.partenza.formato_it(), t.persona), &t.uuid == u)).collect::<String>()
+            ),
+        ),
+        Periodo::Intervallo(da, al) => format!(
+            "{}{}",
+            campo("Dal", format!("<input type=\"date\" name=\"dal\" value=\"{da}\">")),
+            campo("Al", format!("<input type=\"date\" name=\"al\" value=\"{al}\">"))
+        ),
+    };
+    let mut persone: Vec<String> = trasferte.iter().map(|t| t.persona.clone()).collect();
+    persone.sort_by_key(|p| p.to_lowercase());
+    persone.dedup();
+    let scelta_persona = campo(
+        "Lavoratore",
+        format!(
+            "<select name=\"persona\" onchange=\"this.form.submit()\" style=\"min-width:220px\">{}{}</select>",
+            opzione("", "Tutti i lavoratori", persona.is_empty()),
+            persone.iter().map(|p| opzione(p, p, *p == persona)).collect::<String>()
+        ),
+    );
+    let prima_trasferta = trasferte.first().map(|t| t.uuid.clone()).unwrap_or_default();
+    let modi: String = [("mese", "Mese"), ("anno", "Anno"), ("trasferta", "Trasferta"), ("periodo", "Periodo a scelta")]
+        .iter()
+        .map(|(id, nome)| {
+            let extra: Vec<(&str, &str)> = if *id == "trasferta" && q("trasferta").is_empty() { vec![("modo", id), ("trasferta", prima_trasferta.as_str())] } else { vec![("modo", id)] };
+            format!("<a class=\"{}\" href=\"/ore?{}\">{nome}</a>", if *id == modo { "su" } else { "" }, base(&extra))
+        })
+        .collect();
+    let n = |m: u32| format!("<td class=\"n\">{}</td>", ro::hm(m));
+    let mut corpo = String::new();
+    for x in &righe {
+        let su = x.persona == aperto;
+        let errori = x.errori();
+        corpo.push_str(&format!(
+            "<tr{}><td class=\"no-stampa\"><a class=\"btn btn-bianco\" style=\"height:30px;padding:0 10px;font-size:13px\" href=\"/ore?{}\">{}</a></td><td><b>{}</b>{}</td><td class=\"n\"><b>{}</b></td><td class=\"n\">{}</td>{}<td class=\"n\"><b>{}</b></td></tr>",
+            if su { " style=\"background:#E3EEFA\"" } else { "" },
+            base(&[("aperto", if su { "" } else { x.persona.as_str() })]),
+            if su { "Chiudi" } else { "Dettaglio" },
+            h(&x.persona),
+            if errori > 0 { format!("<br><span style=\"font-size:12px;color:#8A5300\">{errori} {} con orari da correggere</span>", if errori == 1 { "giorno" } else { "giorni" }) } else { String::new() },
+            x.giorni,
+            x.lavorati,
+            x.voci.valori().iter().map(|m| n(*m)).collect::<String>(),
+            ro::hm(x.voci.totale())
+        ));
+        if su {
+            const SETT: [&str; 7] = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"];
+            for g in &x.giornate {
+                let nota = match (&g.errore, g.lavorata) {
+                    (Some(e), _) => format!("<br><span style=\"color:#8A5300\">orari da correggere: {}</span>", h(e)),
+                    _ => String::new(),
+                };
+                corpo.push_str(&format!(
+                    "<tr style=\"background:#F7F9FB;font-size:13px\"><td class=\"no-stampa\"></td><td style=\"padding-left:24px\"><b>{} {}</b> · {}{nota}</td><td class=\"n grigio\">{}</td><td class=\"n grigio\">{}</td>{}<td class=\"n\"><b>{}</b></td></tr>",
+                    SETT[g.data.settimana() as usize],
+                    &g.data.formato_it()[..5],
+                    h(&g.nome_trasferta),
+                    ro::nome_tipo(g.tipo),
+                    if g.lavorata { "sì" } else { "riposo" },
+                    g.voci.valori().iter().map(|m| n(*m)).collect::<String>(),
+                    ro::hm(g.voci.totale())
+                ));
+            }
+        }
+    }
+    let (tg, tl, tv) = ro::totale(&righe);
+    let tabella = if righe.is_empty() {
+        "<p class=\"sotto\" style=\"padding:14px\">Nessun giorno di trasferta in questo periodo.</p>".to_string()
+    } else {
+        format!(
+            "<table style=\"min-width:1180px\"><tr><th class=\"no-stampa\"></th><th style=\"min-width:200px\">Lavoratore</th><th class=\"n\">Giorni di<br>trasferta</th><th class=\"n\">di cui<br>lavorati</th>{}<th class=\"n\">Totale ore</th></tr>{corpo}
+            <tr style=\"background:#EEF3F9;font-weight:700\"><td class=\"no-stampa\"></td><td>Totale</td><td class=\"n\">{tg}</td><td class=\"n\">{tl}</td>{}<td class=\"n\">{}</td></tr></table>",
+            ro::COLONNE.iter().map(|c| format!("<th class=\"n\" style=\"white-space:normal\">{}</th>", h(c))).collect::<String>(),
+            tv.valori().iter().map(|m| n(*m)).collect::<String>(),
+            ro::hm(tv.totale())
+        )
+    };
+    let titolo = ro::titolo(&periodo, &trasferte, oggi) + &if persona.is_empty() { String::new() } else { format!(" · {persona}") };
+    let contenuto = format!(
+        "<style>@media print{{nav,.no-stampa{{display:none!important}}main{{padding:0}}.carta{{border:0}}table{{min-width:0!important;font-size:11px}}}}</style>
+        <div><h1>Ore di trasferta</h1><p class=\"sotto no-stampa\" style=\"margin:4px 0 0\">Le ore del foglio ore di ogni lavoratore, già divise come vuole il contratto (Confapi metalmeccanico): le stesse che vede lui sul PC.</p></div>
+        <div class=\"azioni no-stampa\" style=\"flex-direction:column;align-items:stretch\">
+        <div class=\"filtri\" style=\"align-items:center\"><span style=\"font-weight:700;margin-right:6px\">Mostra le ore per</span>{modi}</div>
+        <form method=\"get\" action=\"/ore\" style=\"display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end\">
+        <input type=\"hidden\" name=\"modo\" value=\"{modo}\">{scelta}{scelta_persona}<button>Mostra</button><span style=\"flex:1\"></span>
+        <a class=\"btn btn-bianco\" style=\"font-weight:700;color:#1F5FA8;border-color:#1F5FA8\" href=\"/ore/excel?{}\">Scarica Excel</a>
+        <a class=\"btn btn-bianco\" style=\"font-weight:700;color:#1F5FA8;border-color:#1F5FA8\" target=\"_blank\" href=\"/ore/pdf?{}\">Stampa PDF</a></form></div>
+        <div style=\"font-size:18px;font-weight:700;color:#174A84\">{}</div>
+        <div class=\"carta\">{tabella}</div>
+        <p class=\"sotto no-stampa\" style=\"font-size:13px;margin:0\">Ore in ore:minuti. «Giorni di trasferta»: tutti i giorni fuori sede, dalla partenza al rientro (o a oggi se è in corso), anche quelli di riposo. «di cui lavorati»: quelli con ore di lavoro o di viaggio. Il viaggio di sabato e nei festivi è nella sua colonna. «Stampa PDF» apre il riepilogo con le giornate di ognuno.</p>",
+        base(&[]),
+        base(&[]),
+        h(&titolo)
+    );
+    con_menu(a, r, "ore", "Ore di trasferta", "", "", &contenuto)
 }

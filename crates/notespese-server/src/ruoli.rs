@@ -24,13 +24,15 @@ pub enum Permesso {
     /// Collegamento sicuro: per l'IT, che aggiunge i telefoni al WireGuard
     /// senza poter gestire utenti né server.
     Vpn,
+    /// Ore e giorni di trasferta dei lavoratori (pagina «Ore di trasferta»).
+    Ore,
 }
 
 /// I ruoli di serie (i tecnici usano PC e telefono, non le pagine).
 pub const DI_SERIE: [&str; 4] = ["Tecnico", "Responsabile", "Amministrazione", "Amministratore"];
 
 impl Permesso {
-    pub const TUTTI: [Permesso; 9] = [
+    pub const TUTTI: [Permesso; 10] = [
         Permesso::NoteVedi,
         Permesso::NoteApprova,
         Permesso::NoteRimborsa,
@@ -40,6 +42,7 @@ impl Permesso {
         Permesso::Ruoli,
         Permesso::Server,
         Permesso::Vpn,
+        Permesso::Ore,
     ];
 
     pub fn codice(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Permesso {
             Permesso::Ruoli => "ruoli",
             Permesso::Server => "server",
             Permesso::Vpn => "vpn",
+            Permesso::Ore => "ore",
         }
     }
 
@@ -71,6 +75,7 @@ impl Permesso {
             Permesso::Ruoli => "Ruoli e permessi",
             Permesso::Server => "Server, backup e app dei telefoni",
             Permesso::Vpn => "Collegamento sicuro (VPN): telefoni da aggiungere al WireGuard e dati del WireGuard",
+            Permesso::Ore => "Vedere le ore e i giorni di trasferta dei lavoratori",
         }
     }
 
@@ -79,8 +84,8 @@ impl Permesso {
         use Permesso::*;
         match ruolo {
             "Responsabile" => matches!(self, NoteVedi | NoteApprova | Commesse | Proposte),
-            "Amministrazione" => matches!(self, NoteVedi | NoteRimborsa | Commesse | Proposte),
-            "Amministratore" => matches!(self, NoteVedi | Utenti | Ruoli | Server | Vpn),
+            "Amministrazione" => matches!(self, NoteVedi | NoteRimborsa | Commesse | Proposte | Ore),
+            "Amministratore" => matches!(self, NoteVedi | Utenti | Ruoli | Server | Vpn | Ore),
             // l'IT aggiunge i telefoni al WireGuard, senza altri poteri
             "IT" => matches!(self, Vpn),
             _ => false,

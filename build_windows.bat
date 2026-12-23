@@ -75,7 +75,7 @@ if defined ISCC (
     if errorlevel 1 (
         echo [ERRORE] Installer non creato.
     ) else (
-        echo Installer: installer\Output\NoteSpese-Setup-0.1.0.exe
+        echo Installer: installer\Output\NoteSpese-Setup-0.2.0.exe
     )
 ) else (
     echo.

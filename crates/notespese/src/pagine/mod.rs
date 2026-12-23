@@ -10,6 +10,7 @@
 //! | `SezioneChilometri` | `chilometri.rs`| Rimborsi chilometrici (auto propria)     |
 //! | `PaginaAuto`        | `auto.rs`      | Impostazioni: auto propria e tabelle ACI |
 //! | [`PaginaFoglioOre`] | `foglio_ore.rs`| Viaggi, lavoro e ore calcolate           |
+//! | [`PaginaOreTrasferta`] | `ore_trasferta.rs` | Ore e giorni di trasferta per periodo |
 //! | [`PaginaAssenze`]   | `assenze.rs`   | Ferie e permessi                         |
 //! | [`PaginaElenchi`]   | `elenchi.rs`   | Impostazioni: tabelle di riferimento     |
 //! | `PaginaCodici`      | `paesi_valute.rs` | Impostazioni: paesi e valute          |
@@ -28,6 +29,7 @@ mod carte_aziendali;
 mod festivi;
 mod pulizia;
 mod foglio_ore;
+mod ore_trasferta;
 mod giustificativi;
 mod paesi_valute;
 mod rimborsi;
@@ -40,6 +42,7 @@ pub use carta::PaginaCarta;
 pub use commesse::PaginaCommesse;
 pub use elenchi::PaginaElenchi;
 pub use foglio_ore::PaginaFoglioOre;
+pub use ore_trasferta::PaginaOreTrasferta;
 pub use rimborsi::PaginaRimborsi;
 pub use spese::PaginaSpese;
 
